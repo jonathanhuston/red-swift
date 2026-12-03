@@ -190,9 +190,39 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 - Ruling: comparing money with a float that has more than five fractional digits is ordered by value instead of raising upstream's error — cost if wrong: a script that relies on that error does not get it.
 - Ruling: the screenshot helper now paints the window's background under the content (it was transparent before, which some viewers show as black).
 
-## Not started
+## M9 — hardening, do/trace, profiling
 
-- M9 (hardening against the whole unit suite, `do/trace`).
+- `do/trace`: the evaluator reports upstream's events (`init end enter exit fetch push open call return prolog epilog set expr error throw`) with code, offset, value and reference; paths report their own steps; vendored (upstream-compiled) function bodies stay silent, as in real Red. Upstream's `environment/tools.red` is loaded, so `trace`, `trace/deep`, `trace/all`, `trace/raw`, `profile` and `debug` work as written upstream. Tracing costs nothing when off (fib 27 unchanged at 0.22 s).
+- `apply` rewritten to upstream's dialect: inline `/ref flag args`, `apply/all`, `apply/safer`, dynamic refinements in a path.
+- `set` checks everything before it assigns (unset values, bad targets), also for objects and maps.
+- `trim` (strings, binaries, blocks) and `sort` follow upstream's code line by line; the default sort is a port of upstream's own unstable quicksort (`Sort.swift`), so elements that compare equal come out in the same order as in real Red; `/stable` is a merge sort.
+- `map!` has a hash index (300,000 inserts: 0.16 s; it was quadratic). `unique`, `union`, `intersect`, `difference`, `exclude` are hashed too, and compare the characters of strings without case unless `/case`.
+- Series primitives no longer trust an index across an `on-deep-change*` handler (a handler that shrinks the series could crash the interpreter).
+- `/part` on `append`/`insert` selects a stretch of the value (count, negative count, or a position in it); `change/part` with a negative range; `/dup` with an impossible count is an error.
+- `move` follows upstream (forward moves land after the target element); `form` of a block puts a space after every element as upstream; path `form` forms its elements; `case` evaluates a non-block branch; pair arithmetic that overflows or does not divide exactly gives a `point2D!`; time compares with numbers; `now` refuses meaningless refinement pairs; `read/seek`, `read/part`, `write/seek`, `write/part`; `remove-each` returns the series; `do/next` keeps the series type; `parse`'s `keep copy`; file and URL paths join with one slash; `min`/`max` with NaN.
+- Whole unit suite (`tests/source/units`, 65 files): **95.1%** of 16,721 assertions (it was 94.6% of 15,730 with one file not finishing). 64 files are in the ratcheting baseline. Files under 95%, and why:
+  - `redbin-codec-test` (not run): Redbin is a compiler format, out of scope.
+  - `decompress-test` 70.7: Zstandard.
+  - `system-test` 80 (4/5): one platform check.
+  - `mold-test` 85.2: `mold/part` layouts for object, vector, hash, image, binary, error.
+  - `try-test` 87.8: `try/keep` stack traces.
+  - `object-test` 87.9: `copy/types`, ordering objects with `<`, some `on-change*` re-entrancy cases.
+  - `lexer-test` 88.4: `transcode/trace` events, raw strings in some forms, a few error positions.
+  - `json-test` 89.4, `map-test` 89.5, `replace-test` 90.2, `checksum-test` 90.4, `convert-test` 90.8, `load-test` 91.1: scattered single cases (not grouped by one cause).
+  - `regression-test-red` 91.4: Redbin cases, GC and memory statistics, compiler-only checks, plus a tail of single behaviours.
+  - `parse-test` 93.7: `parse/trace`, position get-words after `change`/`insert`/`remove`, some `collect` forms.
+  - `evaluation-test` 94.0: the raw trace tests compare upstream's internal stack-frame sizes.
+  - `series-test` 95.2, `change-test` 95.4, `insert-test` 97.6, `append-test` 98.2: `copy/types`, `take` on hash with a negative part, a few `/part` corner cases.
+- Speed: fib 27 in 0.22 s (release). Start-up: 20 ms for `red -e`, about 70 ms for a script (View is always loaded, see M8), under the 150 ms target.
+- Tests: `swift test` → 29 passed.
+- M9 complete.
+
+### Rulings
+
+- Ruling: the raw `do/trace` tests (`trace-1` … `trace-11`) stay failing — they compare the size of upstream's own evaluation stack frame at each event, which only upstream's stack layout can produce; the events, offsets, values and references match, and upstream's `trace`/`profile`/`debug` tools run on them — cost if wrong: a custom tracer that reads `frame/y - frame/x` sees different numbers (here: block nesting depth and values pushed).
+- Ruling: `copy/types` is not implemented (the refinement is accepted and ignored) — it is recent and I found no script using it — cost if wrong: such a copy shares the nested series it was meant to copy.
+- Ruling: `hash!` still has no index (see M8); `map!` has one.
+- Ruling: `/dup` counts above about 268 million elements raise `no-memory` instead of being attempted.
 
 ### Rulings (REPL step)
 

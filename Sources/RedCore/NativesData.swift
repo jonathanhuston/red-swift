@@ -182,38 +182,69 @@ extension Natives {
                 let sb = SeriesRef(c)
                 if both && sb == nil { throw I.error("script", "invalid-arg", c) }
                 @MainActor func items(_ s: SeriesRef) -> [Value] { (s.index..<s.count).map { s.element($0) } }
-                @MainActor func eq(_ x: Value, _ y: Value) -> Bool { strict ? Compare.strictEqual(x, y) : Compare.equal(x, y) }
-                @MainActor func contains(_ list: [Value], _ v: Value) -> Bool {
+                var textual = false
+                if case .text = sa { textual = true }
+                @MainActor func eq(_ x: Value, _ y: Value) -> Bool {
+                    if strict { return Compare.strictEqual(x, y) }
+                    // the characters of a string compare without regard to case
+                    if textual, case .char(let p) = x, case .char(let q) = y { return Compare.foldCase(p) == Compare.foldCase(q) }
+                    return Compare.equal(x, y)
+                }
+                /// A set of record keys with hashed lookup where the value allows it.
+                final class Keys {
+                    var hashed: [Int: [Value]] = [:]
+                    var plain: [Value] = []
+                }
+                @MainActor func hash(_ v: Value) -> Int? {
+                    if case .char(let ch) = v { return Int(strict ? ch : Compare.foldCase(ch)) }
+                    return MapObject.keyHash(v)
+                }
+                @MainActor func insert(_ keys: Keys, _ v: Value) {
+                    if let h = hash(v) { keys.hashed[h, default: []].append(v) } else { keys.plain.append(v) }
+                }
+                @MainActor func contains(_ keys: Keys, _ v: Value) -> Bool {
+                    if let h = hash(v) {
+                        guard let bucket = keys.hashed[h] else { return false }
+                        for k in bucket where eq(k, v) { return true }
+                        return false
+                    }
+                    for k in keys.plain where eq(k, v) { return true }
+                    return false
+                }
+                @MainActor func keys(of list: [Value]) -> Keys {
+                    let k = Keys()
                     var i = 0
                     while i < list.count {
-                        if eq(list[i], v) { return true }
+                        insert(k, list[i])
                         i += skip
                     }
-                    return false
+                    return k
                 }
                 let la = items(sa)
                 let lb = sb.map(items) ?? []
                 var out: [Value] = []
-                @MainActor func add(_ list: [Value], inOther: [Value], want: (Bool) -> Bool) {
+                let seen = Keys()
+                @MainActor func add(_ list: [Value], inOther: Keys?, want: (Bool) -> Bool) {
                     var i = 0
                     while i < list.count {
                         let v = list[i]
-                        if want(contains(inOther, v)) && !contains(out, v) {
+                        if want(inOther.map { contains($0, v) } ?? false) && !contains(seen, v) {
+                            insert(seen, v)
                             out.append(contentsOf: list[i..<Swift.min(i + skip, list.count)])
                         }
                         i += skip
                     }
                 }
                 switch name {
-                case "unique": add(la, inOther: [], want: { _ in true })
+                case "unique": add(la, inOther: nil, want: { _ in true })
                 case "union":
-                    add(la, inOther: [], want: { _ in true })
-                    add(lb, inOther: [], want: { _ in true })
-                case "intersect": add(la, inOther: lb, want: { $0 })
+                    add(la, inOther: nil, want: { _ in true })
+                    add(lb, inOther: nil, want: { _ in true })
+                case "intersect": add(la, inOther: keys(of: lb), want: { $0 })
                 case "difference":
-                    add(la, inOther: lb, want: { !$0 })
-                    add(lb, inOther: la, want: { !$0 })
-                default: add(la, inOther: lb, want: { !$0 })
+                    add(la, inOther: keys(of: lb), want: { !$0 })
+                    add(lb, inOther: keys(of: la), want: { !$0 })
+                default: add(la, inOther: keys(of: lb), want: { !$0 })
                 }
                 _ = pick
                 switch sa {
@@ -260,6 +291,9 @@ extension Natives {
         I.def("now", "year month day time zone date weekday yearday precise utc") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             let d = DateOps.now(utc: I.on(b, 9), precise: I.on(b, 8))
             let names = ["year", "month", "day", "time", "zone", "date", "weekday", "yearday"]
+            // one field at a time, and /precise only goes with /time (or none)
+            let asked = names.indices.filter { I.on(b, $0) }
+            if asked.count > 1 || (I.on(b, 8) && !asked.isEmpty && asked[0] != 3) { throw I.error("script", "bad-refines") }
             for (i, name) in names.enumerated() where I.on(b, i) {
                 return DateOps.field(d, .word(name)) ?? .none
             }

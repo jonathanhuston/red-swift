@@ -142,18 +142,30 @@ extension Interpreter {
                 guard let i = position(s.head, Int(n), s.buf.s.count) else { return .none }
                 return .char(s.buf.s[i])
             default:
-                if case .file = parent {
-                    // file/part appends a path segment
+                if parent.type == .file || parent.type == .url {
+                    // file/part and url/part append a path segment, with exactly one slash between
                     var joined = ContiguousArray(s.buf.s[s.head...])
-                    if joined.last != 0x2F { joined.append(0x2F) }
-                    joined.append(contentsOf: scalars(Molder.form(sel)))
-                    return .file(Str(StringBuffer(joined)))
+                    var part = scalars(Molder.form(sel))
+                    if !joined.isEmpty {
+                        if joined.last != 0x2F { joined.append(0x2F) }
+                        if part.first == 0x2F { part.removeFirst() }
+                    }
+                    joined.append(contentsOf: part)
+                    return Value.text(parent.type, Str(StringBuffer(joined)))
                 }
-                if case .url = parent {
-                    var joined = ContiguousArray(s.buf.s[s.head...])
-                    if joined.last != 0x2F { joined.append(0x2F) }
-                    joined.append(contentsOf: scalars(Molder.form(sel)))
-                    return .url(Str(StringBuffer(joined)))
+                // any other selector is looked up like `select`: the character after the match
+                var needle: ContiguousArray<UInt32>?
+                if case .char(let c) = sel { needle = [c] } else if let t = sel.anyString { needle = ContiguousArray(t.buf.s[t.head...]) }
+                if let needle, !needle.isEmpty {
+                    let chars = s.buf.s
+                    var i = s.head
+                    while i + needle.count <= chars.count {
+                        var k = 0
+                        while k < needle.count, Compare.foldCase(chars[i + k]) == Compare.foldCase(needle[k]) { k += 1 }
+                        if k == needle.count { return i + k < chars.count ? .char(chars[i + k]) : .none }
+                        i += 1
+                    }
+                    return .none
                 }
                 throw error("script", "invalid-path", .path(path), sel)
             }

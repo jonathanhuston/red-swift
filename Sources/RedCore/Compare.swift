@@ -239,6 +239,12 @@ public enum Compare {
         case (.char(let c), .integer(let i)): return cmp(Int64(c), Int64(i))
         case (.integer(let i), .char(let c)): return cmp(Int64(i), Int64(c))
         case (.time(let x), .time(let y)): return cmp(x, y)
+        case (.time(let x), .integer(let n)): return cmp(x, Double(n))
+        case (.integer(let n), .time(let y)): return cmp(Double(n), y)
+        case (.time(let x), .float(let f)), (.float(let f), .time(let x)):
+            if f.isNaN { return nil }
+            if case .time = a { return cmp(x, f) }
+            return cmp(f, x)
         case (.date(let x), .date(let y)): return cmp(DateOps.instant(x), DateOps.instant(y))
         case (.pair(let x1, let y1), .pair(let x2, let y2)):
             let c = cmp(x1, x2)

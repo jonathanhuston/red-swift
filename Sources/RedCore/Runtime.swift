@@ -254,11 +254,17 @@ extension Interpreter {
     /// Map keys compare case-insensitively; word-like keys are one family.
     func mapIndex(_ m: MapObject, _ key: Value, caseSensitive: Bool = false) -> Int? {
         let k = MapObject.normalize(key)
-        for (i, existing) in m.keys.enumerated() {
+        @inline(__always) func matches(_ existing: Value) -> Bool {
             if caseSensitive ? Compare.strictEqual(existing, k) : Compare.strictKeyEqual(existing, k) {
-                if existing.type == k.type || (existing.anyWord != nil && k.anyWord != nil) { return i }
+                return existing.type == k.type || (existing.anyWord != nil && k.anyWord != nil)
             }
+            return false
         }
+        if let candidates = m.candidates(k) {
+            for i in candidates where matches(m.keys[Int(i)]) { return Int(i) }
+            return nil
+        }
+        for (i, existing) in m.keys.enumerated() where matches(existing) { return i }
         return nil
     }
 
@@ -281,8 +287,7 @@ extension Interpreter {
             var k = MapObject.normalize(key)
             // series keys are copied so later changes to the original do not disturb the map
             if k.anyString != nil || k.anyBlock != nil { k = SeriesOps.deepCopy(k, strings: true) }
-            m.keys.append(k)
-            m.values.append(value)
+            m.append(key: k, value: value)
         }
     }
 }

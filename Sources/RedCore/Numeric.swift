@@ -58,11 +58,22 @@ public enum Numeric {
             return try charMath(I, op, c, Int64(f))
 
         case (.pair(let x1, let y1), .pair(let x2, let y2)):
-            return .pair(try pairPart(I, op, x1, x2), try pairPart(I, op, y1, y2))
+            return try pairMath(I, op, x1, y1, x2, y2)
         case (.pair(let x, let y), .integer(let n)):
-            return .pair(try pairPart(I, op, x, n), try pairPart(I, op, y, n))
+            return try pairMath(I, op, x, y, n, n)
         case (.pair(let x, let y), .float(let f)), (.pair(let x, let y), .percent(let f)):
-            return .pair(try pairPartF(I, op, x, f), try pairPartF(I, op, y, f))
+            // as upstream: scaling by a float gives a point; adding one truncates it first
+            switch op {
+            case .mul:
+                if !f.isFinite { throw I.error("script", "invalid-arg", b) }
+                return .point2D(Float(Double(x) * f), Float(Double(y) * f))
+            case .div:
+                if f.isNaN { throw I.error("script", "invalid-arg", b) }
+                return .point2D(Float(Double(x) / f), Float(Double(y) / f))
+            default:
+                guard f.isFinite, f > -2147483649, f < 2147483648 else { throw I.error("script", "invalid-arg", b) }
+                return try pairMath(I, op, x, y, Int32(f), Int32(f))
+            }
         case (.integer(let n), .pair(let x, let y)):
             if op == .sub || op == .div { throw I.error("script", "not-related", .word(op.word), .datatype(.pair)) }
             return .pair(try pairPart(I, op, x, n), try pairPart(I, op, y, n))
@@ -227,6 +238,34 @@ public enum Numeric {
             if y == 0 { throw I.error("math", "zero-divide") }
             return x % y
         }
+    }
+
+    /// Pair arithmetic on whole numbers; a component that overflows or does not divide exactly
+    /// turns the whole result into a point2D!, as upstream.
+    private static func pairMath(_ I: Interpreter, _ op: MathOp, _ x1: Int32, _ y1: Int32, _ x2: Int32, _ y2: Int32) throws(Signal) -> Value {
+        func part(_ a: Int32, _ b: Int32) throws(Signal) -> Int32? {
+            switch op {
+            case .add:
+                let (r, o) = a.addingReportingOverflow(b)
+                return o ? nil : r
+            case .sub:
+                let (r, o) = a.subtractingReportingOverflow(b)
+                return o ? nil : r
+            case .mul:
+                let (r, o) = a.multipliedReportingOverflow(by: b)
+                return o ? nil : r
+            case .div:
+                if b == 0 { throw I.error("math", "zero-divide") }
+                if b == -1 && a == Int32.min { return nil }
+                return a % b == 0 ? a / b : nil
+            case .rem:
+                if b == 0 { throw I.error("math", "zero-divide") }
+                return b == -1 ? 0 : a % b
+            }
+        }
+        if let x = try part(x1, x2), let y = try part(y1, y2) { return .pair(x, y) }
+        return .point2D(
+            try pointPart(I, op, Float(x1), Float(x2)), try pointPart(I, op, Float(y1), Float(y2)))
     }
 
     private static func pairPartF(_ I: Interpreter, _ op: MathOp, _ x: Int32, _ f: Double) throws(Signal) -> Int32 {

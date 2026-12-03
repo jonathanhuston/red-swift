@@ -48,6 +48,8 @@ public enum Conformance {
             Interpreter.viewBooter?(I, engine)
         }
         var current = ""
+        // RED_CONFORM_PROGRESS=1 names each test on stderr as it starts (to find one that hangs)
+        let progress = ProcessInfo.processInfo.environment["RED_CONFORM_PROGRESS"] != nil
         var asserts = 0
 
         func note(_ s: String) {
@@ -59,6 +61,7 @@ public enum Conformance {
         I.defNew("===end-group===", "[]") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
         I.defNew("--test--", "[title]") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             current = Molder.form(I.stack[b])
+            if progress { FileHandle.standardError.write(Data((current + "\n").utf8)) }
             asserts = 0
             return .unset
         }

@@ -7,7 +7,8 @@ public enum SeriesOps {
     public static func poke(_ I: Interpreter, _ buf: BlockBuffer, _ i: Int, _ v: Value) throws(Signal) {
         if buf.owner != nil {
             try I.deepChange(buf.owner!, buf.ownerWord, target: .block(Series(buf)), action: "poke", new: v, index: i, part: 1)
-            buf.cells[i] = v
+            // (the owner's handler may have shrunk the series meanwhile)
+            if i < buf.cells.count { buf.cells[i] = v }
             try I.deepChange(buf.owner!, buf.ownerWord, target: .block(Series(buf)), action: "poked", new: v, index: i, part: 1)
         } else {
             buf.cells[i] = v
@@ -59,7 +60,9 @@ public enum SeriesOps {
         if owned {
             try I.deepChange(buf.owner!, buf.ownerWord, target: .block(Series(buf)), action: action, new: .none, index: i, part: n)
         }
-        buf.cells.removeSubrange(i..<(i + n))
+        // (the owner's handler may have shrunk the series meanwhile)
+        let lo0 = Swift.min(i, buf.cells.count), hi0 = Swift.min(i + n, buf.cells.count)
+        buf.cells.removeSubrange(lo0..<hi0)
         if buf.nl != nil {
             let lo = Swift.min(i, buf.nl!.count)
             let hi = Swift.min(i + n, buf.nl!.count)
@@ -88,7 +91,7 @@ public enum SeriesOps {
     public static func pokeChar(_ I: Interpreter, _ buf: StringBuffer, _ i: Int, _ c: UInt32) throws(Signal) {
         if buf.owner != nil {
             try I.deepChange(buf.owner!, buf.ownerWord, target: .string(Str(buf)), action: "poke", new: .char(c), index: i, part: 1)
-            buf.s[i] = c
+            if i < buf.s.count { buf.s[i] = c }
             try I.deepChange(buf.owner!, buf.ownerWord, target: .string(Str(buf)), action: "poked", new: .char(c), index: i, part: 1)
         } else {
             buf.s[i] = c
@@ -133,7 +136,7 @@ public enum SeriesOps {
         if owned {
             try I.deepChange(buf.owner!, buf.ownerWord, target: .string(Str(buf)), action: action, new: .none, index: i, part: n)
         }
-        buf.s.removeSubrange(i..<(i + n))
+        buf.s.removeSubrange(Swift.min(i, buf.s.count)..<Swift.min(i + n, buf.s.count))
         if owned {
             try I.deepChange(buf.owner!, buf.ownerWord, target: .string(Str(buf)), action: done, new: .none, index: i, part: n)
         }

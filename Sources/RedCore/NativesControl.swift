@@ -415,7 +415,8 @@ extension Natives {
             } else {
                 throw I.error("script", "invalid-arg", data)
             }
-            return .unset
+            // as upstream now: the series it worked on
+            return data
         }
         I.def("switch", "value cases default case") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             guard case .block(let cases) = I.stack[b + 1] else { return .none }
@@ -461,7 +462,9 @@ extension Natives {
                     if case .block(let body) = branch {
                         result = try I.evalBlock(body.buf, body.index)
                     } else {
-                        result = branch
+                        // a branch that is not a block is evaluated as it stands
+                        pc -= 1
+                        result = try I.evalExpr(buf, &pc)
                     }
                     if !all { return result }
                 } else if all {
@@ -527,12 +530,14 @@ extension Natives {
                 return result
             }
             switch v {
-            case .block(let s), .paren(let s):
+            case .block(let s), .paren(let s), .hash(let s):
                 if I.on(b, 4) {
                     var pc = s.index
                     var result = Value.unset
                     if pc < s.buf.cells.count { result = try I.evalExpr(s.buf, &pc) }
-                    if let w = I.stack[b + 5].anyWord { try I.set(w, Value.list(v.type, Series(s.buf, pc))) }
+                    var rest = Value.list(v.type, Series(s.buf, pc))
+                    if case .hash = v { rest = .hash(Series(s.buf, pc)) }
+                    if let w = I.stack[b + 5].anyWord { try I.set(w, rest) }
                     return result
                 }
                 let savedForce = I.forceInterpreted
@@ -758,7 +763,16 @@ extension Natives {
     }
 
     static func minMax(_ I: Interpreter, _ a: Value, _ b: Value, max: Bool) throws(Signal) -> Value {
+        // a NaN on either side is the answer
+        if case .float(let f) = a, f.isNaN, Numeric.double(b) != nil { return a }
+        if case .float(let f) = b, f.isNaN, Numeric.double(a) != nil { return b }
+        @inline(__always) func pick(_ x: Float, _ y: Float) -> Float {
+            if x.isNaN || y.isNaN { return .nan }
+            return max ? Swift.max(x, y) : Swift.min(x, y)
+        }
         switch (a, b) {
+        case (.point2D(let x1, let y1), .point2D(let x2, let y2)) where x1.isNaN || y1.isNaN || x2.isNaN || y2.isNaN:
+            return .point2D(pick(x1, x2), pick(y1, y2))
         case (.pair(let x1, let y1), .pair(let x2, let y2)):
             return max ? .pair(Swift.max(x1, x2), Swift.max(y1, y2)) : .pair(Swift.min(x1, x2), Swift.min(y1, y2))
         case (.point2D(let x1, let y1), .point2D(let x2, let y2)):

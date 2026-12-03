@@ -728,21 +728,15 @@ struct MoldState {
         stack.append(id)
         let cells = s.buf.cells
         var i = s.head
-        var first = true
         while i < cells.count {
             if full { break }
-            let before = count
-            if !first { put(32) }
-            let mark = count
             form(cells[i])
-            if count == mark && !first {
-                // nothing was produced: take the separator back
-                out.removeLast()
-                count = before
-            } else {
-                first = false
-            }
             i += 1
+            if i < cells.count {
+                // as upstream: a space after every element, unless the text so far ends a line or in a tab
+                let last = out.last?.value ?? 0
+                if last != 10 && last != 13 && last != 9 { put(32) }
+            }
         }
         stack.removeLast()
     }

@@ -102,9 +102,12 @@ extension Natives {
                     return .file(Str(d.boolValue ? name + "/" : name))
                 })
             }
-            guard let data = FileManager.default.contents(atPath: path) else {
+            guard var data = FileManager.default.contents(atPath: path) else {
                 throw I.error("access", "cannot-open", I.stack[b])
             }
+            // /seek skips that many bytes, /part keeps that many
+            if I.on(b, 3), let n = Numeric.int32(I.stack[b + 4]) { data = data.dropFirst(Swift.max(0, Int(n))) }
+            if I.on(b, 1), let n = Numeric.int32(I.stack[b + 2]) { data = data.prefix(Swift.max(0, Int(n))) }
             if I.on(b, 5) { return .binary(Bin(BinaryBuffer(ContiguousArray(data)))) }
             let text = String(decoding: data, as: UTF8.self)
             if I.on(b, 6) {
@@ -136,6 +139,16 @@ extension Natives {
                 bytes = Data(Molder.form(data).utf8)
             default:
                 bytes = Data(Molder.mold(data).utf8)
+            }
+            if I.on(b, 6), let n = Numeric.int32(I.stack[b + 7]) { bytes = bytes.prefix(Swift.max(0, Int(n))) }
+            if I.on(b, 8), let at = Numeric.int32(I.stack[b + 9]) {
+                // /seek writes in place, keeping what is around it
+                if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+                guard let h = FileHandle(forWritingAtPath: path) else { throw I.error("access", "cannot-open", I.stack[b]) }
+                h.seek(toFileOffset: UInt64(Swift.max(0, Int(at))))
+                h.write(bytes)
+                h.closeFile()
+                return .unset
             }
             if I.on(b, 5) {
                 if let h = FileHandle(forWritingAtPath: path) {

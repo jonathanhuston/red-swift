@@ -13,6 +13,29 @@ extension Interpreter {
     ) throws(Signal) -> Int {
         let times = dup ?? 1
         if times <= 0 { return 0 }
+        // /part on a series value selects a stretch of it first: a count (negative: the elements
+        // before its position) or another position in the same series
+        var value = value
+        var part = part
+        if let p = part, !only, let source = SeriesRef(value) {
+            var lo = source.index, hi = source.count
+            switch p {
+            case .integer, .float:
+                let n = try partCount(source, p)
+                if n >= 0 {
+                    hi = Swift.min(hi, lo + n)
+                } else {
+                    hi = lo
+                    lo = Swift.max(0, lo + n)
+                }
+            default:
+                guard let other = SeriesRef(p), other.sameBuffer(source) else { throw error("script", "invalid-part", p) }
+                let q = Swift.min(other.index, source.count)
+                (lo, hi) = (Swift.min(lo, q), Swift.max(lo, q))
+            }
+            value = copyRange(source, from: lo, count: Swift.max(0, hi - lo), deep: false)
+            part = nil
+        }
         switch s {
         case .block(_, let target):
             var items = ContiguousArray<Value>()
@@ -40,6 +63,8 @@ extension Interpreter {
             }
             if times > 1 {
                 let one = items
+                // a result too large to hold is an error, not an attempt
+                if one.count > 0 && times > 268_435_456 / one.count { throw error("internal", "no-memory") }
                 for _ in 1..<times { items.append(contentsOf: one) }
             }
             try SeriesOps.insert(self, target.buf, at: at, items, action: action, new: value)
@@ -65,6 +90,8 @@ extension Interpreter {
             }
             if times > 1 {
                 let one = chars
+                // a result too large to hold is an error, not an attempt
+                if one.count > 0 && times > 268_435_456 / one.count { throw error("internal", "no-memory") }
                 for _ in 1..<times { chars.append(contentsOf: one) }
             }
             try SeriesOps.insertText(self, target.buf, at: at, chars, action: action)
@@ -74,6 +101,8 @@ extension Interpreter {
             if let part, case .integer(let n) = part { bytes = ContiguousArray(bytes.prefix(Swift.max(0, Int(n)))) }
             if times > 1 {
                 let one = bytes
+                // a result too large to hold is an error, not an attempt
+                if one.count > 0 && times > 268_435_456 / one.count { throw error("internal", "no-memory") }
                 for _ in 1..<times { bytes.append(contentsOf: one) }
             }
             let i = Swift.min(at, target.buf.bytes.count)
@@ -395,10 +424,20 @@ extension Natives {
             }
             let n = try I.insertValue(scratch, at: 0, I.stack[b + 1], part: nil, only: I.on(b, 4), dup: dup, action: "insert")
             var replaced = n
-            if I.on(b, 2) { replaced = Swift.max(0, try I.partCount(s, I.stack[b + 3])) }
-            try I.removeRange(s, at: s.index, count: Swift.min(replaced, s.length), action: "remove")
-            try I.insertValue(s, at: s.index, I.stack[b + 1], part: nil, only: I.on(b, 4), dup: dup, action: "insert")
-            return s.at(s.index + n)
+            var start = s.index
+            if I.on(b, 2) {
+                let p = try I.partCount(s, I.stack[b + 3])
+                if p < 0 {
+                    // a negative range replaces what is before the position
+                    start = Swift.max(0, s.index + p)
+                    replaced = s.index - start
+                } else {
+                    replaced = p
+                }
+            }
+            try I.removeRange(s, at: start, count: Swift.min(replaced, Swift.max(0, s.count - start)), action: "remove")
+            try I.insertValue(s, at: start, I.stack[b + 1], part: nil, only: I.on(b, 4), dup: dup, action: "insert")
+            return s.at(start + n)
         }
 
         I.def("copy", "value part length deep types kind") { (I: Interpreter, b: Int) throws(Signal) -> Value in
@@ -695,18 +734,42 @@ extension Natives {
             return I.stack[b]
         }
         I.def("move", "origin target part length") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            // follows upstream's series.reds move; the result is the target
             let from = try I.needSeries(I.stack[b])
             let to = try I.needSeries(I.stack[b + 1])
+            let target = I.stack[b + 1]
+            if from.index >= from.count { return target }
             var n = 1
-            if I.on(b, 2) { n = try I.partCount(from, I.stack[b + 3]) }
-            n = Swift.max(0, Swift.min(n, from.length))
-            if n == 0 { return I.stack[b] }
+            if I.on(b, 2) {
+                n = try I.partCount(from, I.stack[b + 3])
+                if n <= 0 { return target }
+                n = Swift.min(n, from.length)
+            }
+            if from.sameBuffer(to) {
+                let src = from.index, tail = from.count
+                var dst = to.index
+                if src <= dst && dst < src + n { return target }  // the target is inside the moved part
+                if dst > src && dst != tail && n > tail - dst { return I.stack[b] }
+                if dst > tail { dst = tail }
+                let moved = I.copyRange(from, from: src, count: n, deep: false)
+                try I.removeRange(from, at: src, count: n)
+                var at = dst
+                if dst > src {
+                    // moving forward lands the items past the target element
+                    at = dst == tail ? tail - n : dst + 1 - n
+                }
+                try I.insertValue(to, at: Swift.min(at, to.count), moved, part: nil, only: false, dup: nil, action: "insert")
+                return target
+            }
+            let blockLike = { (s: SeriesRef) -> Bool in if case .block = s { return true } else { return false } }
+            let textLike = { (s: SeriesRef) -> Bool in if case .text = s { return true } else { return false } }
+            if (blockLike(from) && textLike(to)) || (textLike(from) && blockLike(to)) {
+                throw I.error("script", "move-bad", .datatype(I.stack[b].type), .datatype(target.type))
+            }
             let moved = I.copyRange(from, from: from.index, count: n, deep: false)
-            var dest = to.index
             try I.removeRange(from, at: from.index, count: n)
-            if from.sameBuffer(to) && dest > from.index { dest = Swift.max(from.index, dest - n) }
-            try I.insertValue(to, at: Swift.min(dest, to.count), moved, part: nil, only: false, dup: nil, action: "insert")
-            return I.stack[b]
+            try I.insertValue(to, at: Swift.min(to.index, to.count), moved, part: nil, only: false, dup: nil, action: "insert")
+            return target
         }
         I.def("sort", "series case skip size compare comparator part length all reverse stable") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             // follows upstream's block.reds / string.reds sort and runtime/sort.reds

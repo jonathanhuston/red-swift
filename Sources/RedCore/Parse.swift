@@ -413,9 +413,14 @@ final class Parser {
                 }
                 return pos
             }
+            // `keep copy x rule` keeps what was copied: a series even for one element
+            var copied = false
+            if ri < rules.cells.count, case .word(let w) = rules.cells[ri], w.name.lowercased() == "copy" { copied = true }
             guard let np = try matchRule(rules, &ri, pos) else { return nil }
             let n = np - pos
-            if n == 1 {
+            if copied && !pick {
+                dest.cells.append(copyRange(pos, np))
+            } else if n == 1 {
                 dest.cells.append(element(pos))
             } else if n > 1 {
                 if pick {

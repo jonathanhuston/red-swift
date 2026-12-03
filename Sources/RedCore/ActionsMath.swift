@@ -267,6 +267,12 @@ extension Natives {
             }
             var scale = 1.0
             var scaleIsFloat = false
+            if I.on(b, 1), case .pair(let x, let y) = v, case .pair(let sx, let sy) = I.stack[b + 2] {
+                @MainActor func step(_ n: Int32, _ s: Int32) -> Int32 {
+                    s == 0 ? n : Int32(clamping: safeInt(r(Double(n) / Double(Swift.abs(s))) * Double(Swift.abs(s))))
+                }
+                return .pair(step(x, sx), step(y, sy))
+            }
             if I.on(b, 1), case .point2D(let x, let y) = v, case .point2D(let sx, let sy) = I.stack[b + 2] {
                 // a point scale rounds each coordinate to its own step
                 func step(_ n: Float, _ s: Float) -> Float { s == 0 ? n : Float(r(Double(n) / Double(Swift.abs(s))) * Double(Swift.abs(s))) }
@@ -388,6 +394,7 @@ extension Natives {
             guard let x = Numeric.double(I.stack[b]), let y = Numeric.double(I.stack[b + 1]) else {
                 throw I.error("script", "invalid-arg", I.stack[b])
             }
+            guard x.isFinite, y.isFinite else { throw I.error("script", "invalid-arg", x.isFinite ? I.stack[b + 1] : I.stack[b]) }
             return .pair(Int32(clamping: safeInt(x)), Int32(clamping: safeInt(y)))
         }
         I.def("as-point2D", "x y") { (I: Interpreter, b: Int) throws(Signal) -> Value in

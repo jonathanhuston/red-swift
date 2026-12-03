@@ -3,9 +3,68 @@
 
 /// `map!`: insertion-ordered key/value pairs.
 public final class MapObject {
-    public var keys: ContiguousArray<Value> = []
+    /// Keys in insertion order. Any change made here directly drops the lookup index, which is
+    /// rebuilt on the next lookup; `append(key:value:)` keeps it.
+    public var keys: ContiguousArray<Value> = [] {
+        didSet { if !keepIndex { index = nil } }
+    }
     public var values: ContiguousArray<Value> = []
     public init() {}
+
+    /// Hash of a key to the positions that may hold it.
+    private var index: [Int: [Int32]]?
+    private var keepIndex = false
+
+    /// A hash that is the same for keys the map treats as equal, or nil for kinds of keys that
+    /// are compared one by one (floats and other values with tolerant or structural equality).
+    static func keyHash(_ key: Value) -> Int? {
+        switch key {
+        case .word(let w), .setWord(let w), .getWord(let w), .litWord(let w), .refinement(let w), .issue(let w):
+            return Int(Symbols.canon(w.sym).hashValue) &* 31 &+ 1
+        case .integer(let n): return Int(n) &* 31 &+ 2
+        case .char(let c): return Int(c) &* 31 &+ 3
+        case .string(let s), .file(let s), .url(let s), .tag(let s), .email(let s), .ref(let s):
+            var h = 5381
+            var i = s.head
+            let chars = s.buf.s
+            while i < chars.count {
+                h = (h &* 33) ^ Int(Compare.foldCase(chars[i]))
+                i += 1
+            }
+            return h &* 31 &+ 4
+        case .binary(let b):
+            var h = 5381
+            for byte in b.buf.bytes[b.head...] { h = (h &* 33) ^ Int(byte) }
+            return h &* 31 &+ 5
+        case .pair(let x, let y): return (Int(x) &* 65599 &+ Int(y)) &* 31 &+ 6
+        case .logic(let l): return l ? 7 : 8
+        case .none: return 9
+        default: return nil
+        }
+    }
+
+    /// The positions whose key may equal `key`; nil when every key has to be looked at.
+    func candidates(_ key: Value) -> [Int32]? {
+        guard let h = MapObject.keyHash(key) else { return nil }
+        if index == nil {
+            var built: [Int: [Int32]] = [:]
+            built.reserveCapacity(keys.count)
+            for (i, k) in keys.enumerated() {
+                if let kh = MapObject.keyHash(k) { built[kh, default: []].append(Int32(i)) }
+            }
+            index = built
+        }
+        return index![h] ?? []
+    }
+
+    /// Adds a pair at the end, keeping the lookup index.
+    func append(key: Value, value: Value) {
+        keepIndex = true
+        keys.append(key)
+        keepIndex = false
+        values.append(value)
+        if index != nil, let h = MapObject.keyHash(key) { index![h, default: []].append(Int32(keys.count - 1)) }
+    }
 
     /// Word-like keys are all stored as set-words, as upstream does.
     public static func normalize(_ key: Value) -> Value {
