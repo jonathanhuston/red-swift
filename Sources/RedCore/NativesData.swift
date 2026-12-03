@@ -165,19 +165,12 @@ extension Natives {
                     default: return .typeset(Typeset(bits: x.bits & ~y.bits))
                     }
                 case (.bitset(let x), .bitset(let y)):
-                    let out = BitsetObject()
-                    let n = Swift.max(x.bytes.count, y.bytes.count)
-                    for i in 0..<n {
-                        let l = i < x.bytes.count ? x.bytes[i] : 0
-                        let r = i < y.bytes.count ? y.bytes[i] : 0
-                        switch name {
-                        case "union": out.bytes.append(l | r)
-                        case "intersect": out.bytes.append(l & r)
-                        case "difference": out.bytes.append(l ^ r)
-                        default: out.bytes.append(l & ~r)
-                        }
+                    switch name {
+                    case "union": return .bitset(BitsetOps.combine(x, y, .or))
+                    case "intersect": return .bitset(BitsetOps.combine(x, y, .and))
+                    case "difference": return .bitset(BitsetOps.combine(x, y, .xor))
+                    default: return .bitset(BitsetOps.combine(x, y, .exclude))
                     }
-                    return .bitset(out)
                 default: break
                 }
                 guard let sa = SeriesRef(a) else { throw I.error("script", "invalid-arg", a) }

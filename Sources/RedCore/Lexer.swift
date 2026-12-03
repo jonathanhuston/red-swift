@@ -67,7 +67,7 @@ public final class Lexer {
     /// Non-ASCII characters the lexer treats as blanks (upstream issue #4624).
     static func isUnicodeBlank(_ c: UInt32) -> Bool {
         switch c {
-        case 0x85, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000: return true
+        case 0x85, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF: return true
         default: return false
         }
     }

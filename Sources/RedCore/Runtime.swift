@@ -262,20 +262,22 @@ extension Interpreter {
         return nil
     }
 
+    public func mapRemove(_ m: MapObject, _ key: Value) {
+        if let i = mapIndex(m, key) {
+            m.keys.remove(at: i)
+            m.values.remove(at: i)
+        }
+    }
+
     public func mapGet(_ m: MapObject, _ key: Value) -> Value? {
         mapIndex(m, key).map { m.values[$0] }
     }
 
-    /// Stores a value; `none` removes the key.
+    /// Stores a value under a key (a key set to `none` stays in the map; `remove/key` deletes).
     public func mapPut(_ m: MapObject, _ key: Value, _ value: Value, caseSensitive: Bool = false) {
         if let i = mapIndex(m, key, caseSensitive: caseSensitive) {
-            if case .none = value {
-                m.keys.remove(at: i)
-                m.values.remove(at: i)
-            } else {
-                m.values[i] = value
-            }
-        } else if !value.isNone {
+            m.values[i] = value
+        } else {
             var k = MapObject.normalize(key)
             // series keys are copied so later changes to the original do not disturb the map
             if k.anyString != nil || k.anyBlock != nil { k = SeriesOps.deepCopy(k, strings: true) }

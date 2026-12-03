@@ -581,10 +581,11 @@ struct MoldState {
     }
 
     mutating func moldBitset(_ b: BitsetObject) {
+        // a complemented set shows the bytes of the set it is the complement of
         put("make bitset! ")
         if b.complemented { put("[not ") }
         put("#{")
-        for byte in b.bytes { put(hex2(byte)) }
+        for byte in b.bytes { put(hex2(b.complemented ? ~byte : byte)) }
         put("}")
         if b.complemented { put("]") }
     }

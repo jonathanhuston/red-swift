@@ -20,73 +20,129 @@ struct RandomSource {
     mutating func unit() -> Double { Double(next() >> 11) / Double(1 << 53) }
 }
 
+/// Bitsets store the membership bits for the code points they cover; `complemented` says that
+/// every code point beyond the stored bytes is a member (upstream's "not" flag).
 enum BitsetOps {
     static func contains(_ bs: BitsetObject, _ cp: UInt32) -> Bool {
         let byte = Int(cp >> 3)
-        let hit = byte < bs.bytes.count && bs.bytes[byte] & (0x80 >> UInt8(cp & 7)) != 0
-        return hit != bs.complemented
+        if byte >= bs.bytes.count { return bs.complemented }
+        return bs.bytes[byte] & (0x80 >> UInt8(cp & 7)) != 0
     }
 
     static func setBit(_ bs: BitsetObject, _ cp: UInt32, _ on: Bool) {
         let byte = Int(cp >> 3)
         if byte >= bs.bytes.count {
-            if !on { return }
-            bs.bytes.append(contentsOf: repeatElement(0, count: byte + 1 - bs.bytes.count))
+            if on == bs.complemented { return }
+            bs.bytes.append(contentsOf: repeatElement(bs.complemented ? 0xFF : 0, count: byte + 1 - bs.bytes.count))
         }
         let mask: UInt8 = 0x80 >> UInt8(cp & 7)
         if on { bs.bytes[byte] |= mask } else { bs.bytes[byte] &= ~mask }
     }
 
-    static func set(_ bs: BitsetObject, _ sel: Value, on: Bool) {
-        let flag = on != bs.complemented
-        switch sel {
-        case .char(let c): setBit(bs, c, flag)
-        case .integer(let n): if n >= 0 { setBit(bs, UInt32(n), flag) }
-        case .string(let s):
-            for c in s.buf.s[s.head...] { setBit(bs, c, flag) }
-        default: break
-        }
+    static func complement(_ bs: BitsetObject) -> BitsetObject {
+        let out = BitsetObject()
+        out.bytes = ContiguousArray(bs.bytes.map { ~$0 })
+        out.complemented = !bs.complemented
+        return out
     }
 
-    /// Fills a bitset from a `make bitset!` / `charset` spec.
-    static func add(_ I: Interpreter, _ bs: BitsetObject, _ spec: Value) throws(Signal) {
+    /// Sets or clears the members named by a spec: a char, an integer, a string, or a block of
+    /// those with `a - b` ranges.
+    static func apply(_ I: Interpreter, _ bs: BitsetObject, _ spec: Value, on: Bool) throws(Signal) {
         switch spec {
-        case .char(let c): setBit(bs, c, true)
+        case .char(let c): setBit(bs, c, on)
         case .integer(let n):
             if n < 0 { throw I.error("script", "invalid-arg", spec) }
-            setBit(bs, UInt32(n), true)
+            setBit(bs, UInt32(n), on)
         case .string(let s), .file(let s), .url(let s), .tag(let s), .email(let s):
-            for c in s.buf.s[s.head...] { setBit(bs, c, true) }
+            for c in s.buf.s[s.head...] { setBit(bs, c, on) }
         case .binary(let b):
-            bs.bytes = ContiguousArray(b.buf.bytes[b.head...])
+            for (i, byte) in b.buf.bytes[b.head...].enumerated() {
+                for k in 0..<8 where byte & (0x80 >> UInt8(k)) != 0 { setBit(bs, UInt32(i * 8 + k), on) }
+            }
         case .bitset(let other):
             for (i, byte) in other.bytes.enumerated() {
-                if i >= bs.bytes.count { bs.bytes.append(0) }
-                bs.bytes[i] |= byte
+                for k in 0..<8 where byte & (0x80 >> UInt8(k)) != 0 { setBit(bs, UInt32(i * 8 + k), on) }
             }
         case .block(let blk):
             let cells = blk.buf.cells
             var i = blk.head
-            if i < cells.count, case .word(let w) = cells[i], w.name.lowercased() == "not" {
-                bs.complemented = true
-                i += 1
-            }
             while i < cells.count {
-                // ranges: #"a" - #"z"  or  1 - 10
+                if case .word(let w) = cells[i], w.name.lowercased() == "not" {
+                    i += 1
+                    continue
+                }
                 if i + 2 < cells.count, case .word(let dash) = cells[i + 1], dash.name == "-" {
                     guard let lo = Numeric.int32(cells[i]), let hi = Numeric.int32(cells[i + 2]), lo >= 0, hi >= lo else {
                         throw I.error("script", "invalid-arg", cells[i])
                     }
-                    for c in lo...hi { setBit(bs, UInt32(c), true) }
+                    for c in lo...hi { setBit(bs, UInt32(c), on) }
                     i += 3
                 } else {
-                    try add(I, bs, cells[i])
+                    try apply(I, bs, cells[i], on: on)
                     i += 1
                 }
             }
         default:
             throw I.error("script", "invalid-arg", spec)
         }
+    }
+
+    /// Builds a bitset from a `make bitset!` / `charset` spec.
+    static func make(_ I: Interpreter, _ spec: Value) throws(Signal) -> BitsetObject {
+        let bs = BitsetObject()
+        switch spec {
+        case .integer(let n):
+            if n < 0 { throw I.error("script", "invalid-arg", spec) }
+            bs.bytes = ContiguousArray(repeating: 0, count: Swift.max(1, (Int(n) + 7) / 8))
+            return bs
+        case .float(let f):
+            guard f.isFinite, f >= 0, f < 1e9 else { throw I.error("script", "invalid-arg", spec) }
+            bs.bytes = ContiguousArray(repeating: 0, count: Swift.max(1, (Int(f) + 7) / 8))
+            return bs
+        case .binary(let b):
+            bs.bytes = ContiguousArray(b.buf.bytes[b.head...])
+            if bs.bytes.isEmpty { bs.bytes = [0] }
+            return bs
+        case .bitset(let other):
+            bs.bytes = other.bytes
+            bs.complemented = other.complemented
+            return bs
+        default:
+            try apply(I, bs, spec, on: true)
+            if bs.bytes.isEmpty { bs.bytes = [0] }
+            if case .block(let blk) = spec, case .word(let w)? = blk.buf.cells[blk.head...].first, w.name.lowercased() == "not" {
+                return complement(bs)
+            }
+            return bs
+        }
+    }
+
+    enum Op { case and, or, xor, exclude }
+
+    /// Bytewise combination following upstream's length and flag rules.
+    static func combine(_ a: BitsetObject, _ b: BitsetObject, _ op: Op) -> BitsetObject {
+        let out = BitsetObject()
+        out.complemented = a.complemented != b.complemented
+        let lo = Swift.min(a.bytes.count, b.bytes.count)
+        for i in 0..<lo {
+            switch op {
+            case .and: out.bytes.append(a.bytes[i] & b.bytes[i])
+            case .or: out.bytes.append(a.bytes[i] | b.bytes[i])
+            case .xor: out.bytes.append(a.bytes[i] ^ b.bytes[i])
+            case .exclude: out.bytes.append(a.bytes[i] & ~b.bytes[i])
+            }
+        }
+        let longer = a.bytes.count > b.bytes.count ? a : b
+        switch op {
+        case .or, .xor:
+            out.bytes.append(contentsOf: longer.bytes[lo...])
+        case .exclude:
+            if a.bytes.count > b.bytes.count { out.bytes.append(contentsOf: a.bytes[lo...]) }
+        case .and:
+            break
+        }
+        return out
     }
 }
 
@@ -98,12 +154,7 @@ extension Natives {
         I.def("divide", "value1 value2") { (I: Interpreter, b: Int) throws(Signal) -> Value in try Numeric.math(I, .div, I.stack[b], I.stack[b + 1]) }
         I.def("remainder", "value1 value2") { (I: Interpreter, b: Int) throws(Signal) -> Value in try Numeric.math(I, .rem, I.stack[b], I.stack[b + 1]) }
         I.def("negate", "number") { (I: Interpreter, b: Int) throws(Signal) -> Value in
-            if case .bitset(let bs) = I.stack[b] {
-                let out = BitsetObject()
-                out.bytes = bs.bytes
-                out.complemented = !bs.complemented
-                return .bitset(out)
-            }
+            if case .bitset(let bs) = I.stack[b] { return .bitset(BitsetOps.complement(bs)) }
             return try Numeric.negate(I, I.stack[b])
         }
         I.def("absolute", "value") { (I: Interpreter, b: Int) throws(Signal) -> Value in try Numeric.absolute(I, I.stack[b]) }
@@ -152,14 +203,7 @@ extension Natives {
                     }
                     return .binary(Bin(BinaryBuffer(out)))
                 case (.bitset(let x), .bitset(let y)):
-                    let out = BitsetObject()
-                    let n = Swift.max(x.bytes.count, y.bytes.count)
-                    for i in 0..<n {
-                        let l = i < x.bytes.count ? Int32(x.bytes[i]) : 0
-                        let r = i < y.bytes.count ? Int32(y.bytes[i]) : 0
-                        out.bytes.append(UInt8(truncatingIfNeeded: intOp(l, r)))
-                    }
-                    return .bitset(out)
+                    return .bitset(BitsetOps.combine(x, y, name == "and~" ? .and : (name == "or~" ? .or : .xor)))
                 case (.typeset(let x), .typeset(let y)):
                     let bits = UInt64(bitPattern: Int64(intOp(Int32(truncatingIfNeeded: x.bits), Int32(truncatingIfNeeded: y.bits))))
                     _ = bits
@@ -183,10 +227,7 @@ extension Natives {
             case .tuple(let t): return .tuple(Tuple(t.bytes.map { ~$0 }))
             case .binary(let x): return .binary(Bin(BinaryBuffer(ContiguousArray(x.buf.bytes[x.head...].map { ~$0 }))))
             case .bitset(let bs):
-                let out = BitsetObject()
-                out.bytes = bs.bytes
-                out.complemented = !bs.complemented
-                return .bitset(out)
+                return .bitset(BitsetOps.complement(bs))
             case .typeset(let ts):
                 return .typeset(Typeset(bits: ~ts.bits & Typeset(TypeID.userTypes).bits))
             default: throw I.error("script", "invalid-type", .datatype(I.stack[b].type))

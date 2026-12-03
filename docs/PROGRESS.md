@@ -41,3 +41,20 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 - Ruling: `random` uses a SplitMix64 generator, not upstream's Mersenne Twister — `random/seed` is repeatable here but does not reproduce real Red's sequences.
 - Ruling: maps and `hash!` use linear search for now (indexing arrives in M8, as planned for `hash!`).
 - Ruling: float division by zero raises `zero-divide` like integer division — float-test passes at 96% with it; cost if wrong: scripts expecting `1.#INF` from `1.0 / 0.0`.
+
+## M2 — parse, objects, environment
+
+- `parse` dialect (`Parse.swift`): block, string and binary input; `some any opt while to thru skip end not ahead set copy collect keep into quote if remove insert change case break reject fail none`, counts and ranges, datatype/typeset/bitset matching. Upstream `parse-test.red`: 92.5%.
+- Environment: `system.red` (four text patches in `VendorPatches.swift`, each anchored and checked), `reactivity.red`, `networking.red` and `console/help.red` now load; `red --boot-report` → 0 problems. `help append`, `source rejoin`, `collect`, `split`, `replace` and `react` work on upstream's own code.
+- Bitsets follow upstream's representation (stored membership bits plus a "tail is ones" flag); maps keep keys whose value is `none`.
+- Headless Othello (`othelloPlaysAFullGameHeadlessly`): definitions above `; ---- main ----` load, `valid-moves INIT-BOARD 1 = [20 27 38 45]`, and a computer-vs-computer game through `tick` runs to the end with all 64 squares accounted for.
+- **M2 performance figure:** release build, default `THINK-TIME` of 1 s, opening position: `last-depth` = 6. (fib 27: 0.83 s; tictactoe full opening search: 0.70 s; start-up: 17 ms.)
+- Conformance (M2 list): object 87.4, binding 96.0, parse 92.5, reactivity 95.6, words-of 100, map 89.5, bitset 95.4, system 80.0 (4 of 5), points 86.6, make 100, path 91.5. Baseline now covers 33 files.
+- Tests: `swift test` → 22 passed. The conformance test runs the files in the `red` binary (64 MB stack) rather than in the test process.
+- M2 complete.
+
+### Rulings
+
+- Ruling: `system-test.red` stays at 4 of 5 — the failing assertion expects `file?` to be a `routine!`, and this interpreter has no routines — cost if wrong: none for real programs.
+- Ruling: boot-file directives are resolved on the loaded block, not on the text (the plan said text level for `#system`) — every vendored file lexes cleanly as Red, so block-level handling is simpler and equally safe — cost if wrong: a future upstream `#system` block that does not lex would surface as a boot problem.
+- Ruling: `#do keep [...]` in the vendored files is dropped (or replaced by `none` in value position), with the generated definitions supplied natively.

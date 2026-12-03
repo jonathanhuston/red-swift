@@ -345,7 +345,7 @@ extension Natives {
                 return value
             }
             if case .bitset(let bs) = v {
-                BitsetOps.set(bs, sel, on: value.isTruthy)
+                try BitsetOps.apply(I, bs, sel, on: value.isTruthy)
                 return value
             }
             _ = try I.pathSet(v, sel, value, path: Series(BlockBuffer([v, sel])))
@@ -353,6 +353,10 @@ extension Natives {
         }
 
         I.def("append", "series value part length only dup count") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .bitset(let bs) = I.stack[b] {
+                try BitsetOps.apply(I, bs, I.stack[b + 1], on: true)
+                return I.stack[b]
+            }
             let s = try I.needSeries(I.stack[b])
             let dup: Int? = I.on(b, 5) ? Numeric.int32(I.stack[b + 6]).map { Int($0) } : nil
             try I.insertValue(
@@ -430,10 +434,14 @@ extension Natives {
         I.def("remove", "series part length key key-arg") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             let v = I.stack[b]
             if case .map(let m) = v {
-                if I.on(b, 3) { I.mapPut(m, I.stack[b + 4], .none) }
+                if I.on(b, 3) { I.mapRemove(m, I.stack[b + 4]) }
                 return v
             }
             if case .none = v { return .none }
+            if case .bitset(let bs) = v {
+                if I.on(b, 3) { try BitsetOps.apply(I, bs, I.stack[b + 4], on: false) }
+                return v
+            }
             let s = try I.needSeries(v)
             if I.on(b, 3), case .block(_, let blk) = s {
                 // /key: remove a key and its value

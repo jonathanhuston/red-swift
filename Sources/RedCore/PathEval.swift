@@ -156,6 +156,12 @@ extension Interpreter {
         case .date(let d):
             guard let v = DateOps.field(d, sel) else { throw error("script", "invalid-path", .path(path), sel) }
             return v
+        case .bitset(let bs):
+            switch sel {
+            case .integer(let n): return .logic(n >= 0 && BitsetOps.contains(bs, UInt32(n)))
+            case .char(let c): return .logic(BitsetOps.contains(bs, c))
+            default: throw error("script", "invalid-path", .path(path), sel)
+            }
         default:
             if let hook = pathGetHook, let v = try hook(self, parent, sel) { return v }
             throw error("script", "bad-path-type", sel, .datatype(parent.type), .path(path))
@@ -292,6 +298,9 @@ extension Interpreter {
                 throw error("script", "invalid-path", .path(path), sel)
             }
             return .date(updated)
+        case .bitset(let bs):
+            try BitsetOps.apply(self, bs, sel, on: value.isTruthy)
+            return nil
         default:
             if let hook = pathSetHook, try hook(self, parent, sel, value) { return nil }
             throw error("script", "bad-path-type", sel, .datatype(parent.type), .path(path))

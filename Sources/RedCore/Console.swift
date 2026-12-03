@@ -64,7 +64,10 @@ extension Interpreter {
             var i = r.upperBound
             while i < text.endIndex, text[i] == " " || text[i] == "\t" || text[i] == "\n" || text[i] == "\r" { i = text.index(after: i) }
             let before = r.lowerBound == text.startIndex ? " " : text[text.index(before: r.lowerBound)]
-            if i < text.endIndex, text[i] == "[", before == " " || before == "\n" || before == "\t" || before == "\r" {
+            // a byte-order mark may sit right before the header
+            if i < text.endIndex, text[i] == "[",
+                before == " " || before == "\n" || before == "\t" || before == "\r" || before == "\u{FEFF}" || before == "\r\n"
+            {
                 return r.lowerBound..<i
             }
             search = r.upperBound..<text.endIndex

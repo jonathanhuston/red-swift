@@ -332,9 +332,7 @@ extension Interpreter {
             }
             return .typeset(ts)
         case .bitset:
-            let bs = BitsetObject()
-            try BitsetOps.add(self, bs, spec)
-            return .bitset(bs)
+            return .bitset(try BitsetOps.make(self, spec))
         case .datatype:
             if case .word(let w) = spec, let t = TypeID.named(w.name) { return .datatype(t) }
             throw badTo(type, spec)
@@ -454,8 +452,10 @@ extension Interpreter {
             default: return try to(type, spec)
             }
         case .map:
-            if case .integer = spec { return .map(MapObject()) }
-            return try to(.map, spec)
+            switch spec {
+            case .integer, .float: return .map(MapObject())
+            default: return try to(.map, spec)
+            }
         case .logic:
             switch spec {
             case .integer(let i): return .logic(i != 0)
@@ -478,12 +478,7 @@ extension Interpreter {
             default: throw badMake(type, spec)
             }
         case .bitset:
-            if case .integer(let n) = spec {
-                let bs = BitsetObject()
-                bs.bytes = ContiguousArray(repeating: 0, count: Swift.max(0, (Int(n) + 7) / 8))
-                return .bitset(bs)
-            }
-            return try to(.bitset, spec)
+            return .bitset(try BitsetOps.make(self, spec))
         case .char, .integer, .float, .percent:
             if case .logic(let l) = spec, type == .integer { return .integer(l ? 1 : 0) }
             return try to(type, spec)
