@@ -20,9 +20,10 @@ let package = Package(
                 .unsafeFlags(["-enforce-exclusivity=unchecked"], .when(configuration: .release))
             ]),
         .target(name: "RedView", dependencies: ["RedCore"], swiftSettings: isolation),
+        .systemLibrary(name: "CEditLine"),
         .executableTarget(
             name: "red",
-            dependencies: ["RedCore", "RedView"],
+            dependencies: ["RedCore", "RedView", "CEditLine"],
             swiftSettings: isolation,
             linkerSettings: [.unsafeFlags(["-Xlinker", "-stack_size", "-Xlinker", "0x4000000"])]
         ),

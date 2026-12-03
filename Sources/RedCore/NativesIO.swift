@@ -29,7 +29,7 @@ extension Natives {
             if !path.hasSuffix("/") { path += "/" }
             return .file(Str(path))
         }
-        I.defNew("set-current-dir", "[path [string!]]") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+        I.defNew("set-current-dir", "[path [string! file!]]") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             guard let s = I.stack[b].anyString else { return .logic(false) }
             return .logic(FileManager.default.changeCurrentDirectoryPath(I.localPath(s.string)))
         }

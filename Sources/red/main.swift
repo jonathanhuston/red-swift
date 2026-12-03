@@ -150,27 +150,21 @@ if let path = args.first {
 }
 
 // console
-print("--== Red (red-swift) ==--")
-print("Type HELP for starting information.\n")
-var pending = ""
-while true {
-    print(pending.isEmpty ? ">> " : "    ", terminator: "")
-    fflush(stdout)
-    guard let line = readLine(strippingNewline: true) else {
-        print("")
-        break
-    }
-    pending += pending.isEmpty ? line : "\n" + line
-    // keep reading while a bracket or string is still open
-    do {
-        _ = try Lexer(pending).scanAll()
-    } catch {
-        if error.kind == .missing && error.what != "[" && error.what != "(" && error.what != "{" && error.what != "\"" {
-            continue
-        }
-    }
-    let code = pending
-    pending = ""
-    if code.trimmingCharacters(in: .whitespaces).isEmpty { continue }
-    _ = finish(I.execute(code), echo: true)
-}
+ViewBoot.boot(I, engine: "native")
+for p in I.bootProblems { print("boot: \(p)") }
+// console-only words, as in upstream's console
+I.bootSource("console", """
+    q: :quit
+    pwd: does [prin mold system/options/path: what-dir print ""]
+    cd: func ['dir [file! word! path! unset!]][
+        if unset? :dir [exit]
+        change-dir to file! form dir
+        system/options/path: what-dir
+    ]
+    ls: dir: func ['dir [any-type!] /local list][
+        list: read either any [unset? :dir not file? :dir] [%./] [dir]
+        foreach f list [prin [mold f "  "]]
+        print ""
+    ]
+    """)
+REPL(I).run()

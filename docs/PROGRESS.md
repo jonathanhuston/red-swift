@@ -111,3 +111,18 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 
 - Ruling: the renderer executes `DrawOp` values directly instead of going through a `DrawSink` protocol — there is one renderer, used for both views and images — cost if wrong: a second sink later means extracting the protocol then.
 - Ruling: Draw gradients, pattern and bitmap pens, `shadow`, `shape`, `transform`, `invert-matrix` and `line-pattern` are not parsed yet (M8); a block using them raises `invalid-draw`.
+
+## REPL (brought forward from M7)
+
+- `Sources/red/REPL.swift`: a reader thread owns the terminal through libedit (`CEditLine` system-library target: line editing and history) and hands lines to the main thread via `LineMailbox` and a posted wake-up event. The main thread runs the AppKit loop while it waits, so a window opened with `view/no-wait` stays live at the prompt.
+- Multi-line input continues while a bracket, paren or brace is open, with upstream's continuation prompts; results print as `== value`, cut to the terminal width with `...`; errors print in console format.
+- View is loaded at console start; console words `q pwd cd ls dir`.
+- Checked by piping input: expressions, a multi-line function, an error, `help first`, `view/no-wait [...]` followed by reading the window's faces and `unview`.
+- Not yet done from M7's REPL list: Ctrl-C to halt a running evaluation.
+
+## Not started
+
+- M6 (remaining widgets: area, text-list, drop-list, drop-down, slider, progress, group-box, tab-panel, calendar, scroller; keyboard, focus, `over`, menus, dialogs, drag).
+- M7 (CLI breadth: `ask`/`input`, `call`, HTTP, JSON/CSV, checksums, compression, clipboard, full `date!`, upstream preprocessor for user scripts).
+- M8 (Draw gradients/patterns/shape, image codecs, rich-text, `vector!`, `money!` arithmetic, indexed `hash!`).
+- M9 (hardening against the whole unit suite, `do/trace`).

@@ -76,10 +76,14 @@ extension Interpreter {
     }
 
     /// The `== value` line the console prints for a result, or nil for unset.
-    public func resultLine(_ v: Value) -> String? {
+    /// Long values are cut to the console width and end in "...", as upstream's console does.
+    public func resultLine(_ v: Value, width: Int = 80) -> String? {
         if case .unset = v { return nil }
-        var text = Molder.mold(v, limit: 4096)
-        if text.unicodeScalars.count > 4000 { text += "..." }
+        let limit = Swift.max(20, width - 3)
+        var text = Molder.mold(v, limit: limit + 1)
+        if text.unicodeScalars.count > limit - 3 {
+            text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(limit - 3))) + "..."
+        }
         return "== " + text
     }
 }
