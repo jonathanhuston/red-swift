@@ -6,7 +6,9 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 
 - Scaffold: SwiftPM package, three targets, MainActor default isolation, Swift Testing.
 - Value model (`Value.swift`, `Context.swift`, `Objects.swift`, `Symbols.swift`), lexer (`Lexer.swift`), mold/form (`Mold.swift`).
-- Tests: `swift test` → 9 passed (8 lexer tests + corpus round trip over 170 upstream files and both games).
+- AppKit spike (`red --spike`, `Sources/RedView/EventLoop.swift`, `Spike.swift`): lazy NSApplication from a plain CLI process, a no-wait pass, a timer firing inside the blocking loop, a line handed over from another thread, and loop exit on window close. Output checked: `no-wait pass: idle`, `from reader thread: line("print 1 + 2")`, `loop exited, window visible: false, ticks > 3: true`. Not yet checked by eye that the window is drawn (first screenshot check is M4).
+- Tests: `swift test` → 10 passed (8 lexer tests, corpus round trip over 170 upstream files and both games, mailbox test).
+- M0 complete.
 
 ### Rulings
 

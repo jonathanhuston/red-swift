@@ -19,6 +19,11 @@ if args.first == "--roundtrip" {
     print("\(files) files, \(failures) failures")
     exit(failures == 0 ? 0 : 1)
 }
+if args.first == "--spike" {
+    let seconds = args.dropFirst().first.flatMap { Double($0) } ?? 1.5
+    for line in Spike.run(seconds: seconds) { print(line) }
+    exit(0)
+}
 guard let path = args.first else {
     print("usage: red <file.red>   (M0: lexes the file and prints it re-molded)")
     exit(0)
