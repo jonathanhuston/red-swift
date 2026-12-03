@@ -362,7 +362,8 @@ extension Natives {
             try I.insertValue(
                 s, at: s.count, I.stack[b + 1], part: I.on(b, 2) ? I.stack[b + 3] : nil, only: I.on(b, 4), dup: dup,
                 action: "append")
-            return I.stack[b]
+            // append answers with the head of the series, whatever position it was given
+            return s.at(0)
         }
         I.def("insert", "series value part length only dup count") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             let s = try I.needSeries(I.stack[b])

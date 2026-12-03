@@ -126,3 +126,8 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 - M7 (CLI breadth: `ask`/`input`, `call`, HTTP, JSON/CSV, checksums, compression, clipboard, full `date!`, upstream preprocessor for user scripts).
 - M8 (Draw gradients/patterns/shape, image codecs, rich-text, `vector!`, `money!` arithmetic, indexed `hash!`).
 - M9 (hardening against the whole unit suite, `do/trace`).
+
+### Rulings (REPL step)
+
+- Ruling: `append` returns the head of the series, as upstream's doc string says and `clean-path` relies on (it returned the given position before; `cd` broke on it).
+- Known gap for M7: `append-test.red` is at 44% and `series-test.red` does not complete; neither is in a baseline yet.
