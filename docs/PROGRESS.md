@@ -94,3 +94,20 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 
 - Ruling: scripted clicks need the window on screen — AppKit drops mouse events sent to a window that was never ordered in — so `--events` runs are not headless; the automated test covers rendering only, and the click path is verified by the command above.
 - Ruling: the snapshot is taken with a CLI option rather than `to-image`/`save` for now (image codecs are M8).
+
+## M5 — Draw and Othello
+
+- `Draw.swift`: `DrawParser` turns a Draw block into `DrawOp` values (validation without a graphics context; errors are `invalid-draw` as upstream), and `DrawRenderer` executes them with CoreGraphics. Commands: `pen fill-pen line-width line-join line-cap anti-alias line box triangle polygon circle ellipse arc curve spline text font image push translate scale rotate skew matrix reset-matrix clip`, named colours and hex issues, nested blocks, scoped transforms. `draw` onto an `image!` renders into its pixels.
+- `image!`: `make image! 40x40`, `[size colour]`, `/size /rgb /alpha /argb`, pixel access by index or pair.
+- **Verified with `othello.red` unmodified in a real window:** the board, stones, status line and counts render; a scripted click on square 20 places a white stone and flips one; the computer replies through its `rate 10` timer and iterative-deepening search; and with both sides set to Computer a full game runs to "White wins 50 to 14" with all 64 squares filled. Screenshots inspected.
+  - `red --events "click 288,282" --snapshot out.png --after 4.5 othello.red`
+  - `red --events "click 90,740" --snapshot out.png --after 135 othello.red`
+- Performance pass: release builds of `RedCore` drop dynamic exclusivity checks (`-enforce-exclusivity=unchecked`), which the evaluator's constant indexing of its value stack paid for heavily. fib 27: 0.71 s → 0.23 s. Othello `last-depth` after 1 s from the opening: **8** (M2 figure: 6).
+- Upstream headless View tests: 278/279 (99.6%).
+- Tests: `swift test` → 27 passed.
+- M5 complete: both sample programs run unmodified.
+
+### Rulings
+
+- Ruling: the renderer executes `DrawOp` values directly instead of going through a `DrawSink` protocol — there is one renderer, used for both views and images — cost if wrong: a second sink later means extracting the protocol then.
+- Ruling: Draw gradients, pattern and bitmap pens, `shadow`, `shape`, `transform`, `invert-matrix` and `line-pattern` are not parsed yet (M8); a block using them raises `invalid-draw`.

@@ -13,7 +13,12 @@ let package = Package(
         .library(name: "RedView", targets: ["RedView"]),
     ],
     targets: [
-        .target(name: "RedCore", swiftSettings: isolation),
+        .target(
+            name: "RedCore",
+            swiftSettings: isolation + [
+                // the evaluator indexes its value stack constantly; dynamic exclusivity checks cost a lot there
+                .unsafeFlags(["-enforce-exclusivity=unchecked"], .when(configuration: .release))
+            ]),
         .target(name: "RedView", dependencies: ["RedCore"], swiftSettings: isolation),
         .executableTarget(
             name: "red",
