@@ -6,7 +6,7 @@ let isolation: [SwiftSetting] = [.defaultIsolation(MainActor.self)]
 
 let package = Package(
     name: "red-swift",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     products: [
         .executable(name: "red", targets: ["red"]),
         .library(name: "RedCore", targets: ["RedCore"]),

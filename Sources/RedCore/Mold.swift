@@ -319,11 +319,14 @@ struct MoldState {
                 put("...")
             }
             put("}]")
-        case .event:
-            put("make event! []")
+        case .event(let e):
+            put("make event! [type: '" + Symbols.name(e.type) + " offset: ")
+            mold(e.offset, indent: indent)
+            put(" key: ")
+            mold(e.key, indent: indent)
+            put("]")
         case .handle(let h):
-            put("handle!")
-            _ = h
+            put("#[handle! " + String(format: "%08X", h.id) + "h]")
         }
     }
 

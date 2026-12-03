@@ -142,6 +142,7 @@ public enum SeriesOps {
         let lo = Swift.min(from, buf.cells.count)
         let hi = count.map { Swift.min(lo + Swift.max(0, $0), buf.cells.count) } ?? buf.cells.count
         let out = BlockBuffer(ContiguousArray(buf.cells[lo..<hi]))
+        out.compiled = buf.compiled
         if let nl = buf.nl, lo < nl.count {
             out.nl = ContiguousArray(nl[lo..<Swift.min(hi, nl.count)])
             while out.nl!.count < out.cells.count { out.nl!.append(false) }
@@ -158,6 +159,7 @@ public enum SeriesOps {
         switch v {
         case .block(let s), .paren(let s), .hash(let s), .path(let s), .setPath(let s), .getPath(let s), .litPath(let s):
             let out = BlockBuffer(ContiguousArray(s.buf.cells[s.head...]))
+            out.compiled = s.buf.compiled
             if let nl = s.buf.nl, s.head < nl.count {
                 out.nl = ContiguousArray(nl[s.head...])
                 while out.nl!.count < out.cells.count { out.nl!.append(false) }

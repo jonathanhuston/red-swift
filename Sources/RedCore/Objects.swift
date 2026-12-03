@@ -107,8 +107,85 @@ public final class ImageObject {
     }
 }
 
+/// `event!`: a GUI event as delivered to `system/view/awake` and to actors.
 public final class EventObject {
-    public init() {}
+    /// Modifier and button bits, as upstream's event flags.
+    public static let away: UInt32 = 0x0400_0000
+    public static let down: UInt32 = 0x0200_0000
+    public static let midDown: UInt32 = 0x0100_0000
+    public static let altDown: UInt32 = 0x0080_0000
+    public static let auxDown: UInt32 = 0x0040_0000
+    public static let control: UInt32 = 0x1000_0000
+    public static let shift: UInt32 = 0x2000_0000
+    public static let alt: UInt32 = 0x4000_0000
+    public static let command: UInt32 = 0x0800_0000
+
+    public var type: Sym
+    public var face: Value = .none
+    public var window: Value = .none
+    public var offset: Value = .none
+    public var key: Value = .none
+    public var picked: Value = .none
+    public var orientation: Value = .none
+    public var flags: UInt32 = 0
+
+    public init(type: Sym) { self.type = type }
+
+    public static let fields = [
+        "type", "face", "window", "offset", "key", "picked", "flags", "away?", "down?", "mid-down?", "alt-down?",
+        "aux-down?", "ctrl?", "shift?", "orientation",
+    ]
+
+    public func flagWords() -> [Value] {
+        var out: [Value] = []
+        let names: [(UInt32, String)] = [
+            (EventObject.away, "away"), (EventObject.down, "down"), (EventObject.midDown, "mid-down"),
+            (EventObject.altDown, "alt-down"), (EventObject.auxDown, "aux-down"), (EventObject.control, "control"),
+            (EventObject.shift, "shift"), (EventObject.alt, "alt"), (EventObject.command, "command"),
+        ]
+        for (bit, name) in names where flags & bit != 0 { out.append(.word(name)) }
+        return out
+    }
+
+    public func field(_ name: String) -> Value? {
+        switch name {
+        case "type": return .word(Word(type))
+        case "face": return face
+        case "window": return window
+        case "offset": return offset
+        case "key": return key
+        case "picked": return picked
+        case "flags": return .block(flagWords())
+        case "away?": return .logic(flags & EventObject.away != 0)
+        case "down?": return .logic(flags & EventObject.down != 0)
+        case "mid-down?": return .logic(flags & EventObject.midDown != 0)
+        case "alt-down?": return .logic(flags & EventObject.altDown != 0)
+        case "aux-down?": return .logic(flags & EventObject.auxDown != 0)
+        case "ctrl?": return .logic(flags & EventObject.control != 0)
+        case "shift?": return .logic(flags & EventObject.shift != 0)
+        case "orientation": return orientation
+        default: return nil
+        }
+    }
+
+    public func setFlags(from words: Value) {
+        guard case .block(let b) = words else { return }
+        for cell in b.buf.cells[b.head...] {
+            guard let w = cell.anyWord else { continue }
+            switch w.name.lowercased() {
+            case "away": flags |= EventObject.away
+            case "down": flags |= EventObject.down
+            case "mid-down": flags |= EventObject.midDown
+            case "alt-down": flags |= EventObject.altDown
+            case "aux-down": flags |= EventObject.auxDown
+            case "control", "ctrl": flags |= EventObject.control
+            case "shift": flags |= EventObject.shift
+            case "alt": flags |= EventObject.alt
+            case "command": flags |= EventObject.command
+            default: break
+            }
+        }
+    }
 }
 
 public final class HandleObject {

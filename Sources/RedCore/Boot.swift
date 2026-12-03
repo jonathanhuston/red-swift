@@ -53,7 +53,7 @@ extension Interpreter {
 
     /// Attaches a Swift implementation to a native declared upstream. `slots` lists the frame
     /// layout the implementation assumes; a mismatch with upstream's spec is reported at boot.
-    func def(_ name: String, _ slots: String, _ fn: @escaping NativeFn) {
+    public func def(_ name: String, _ slots: String, _ fn: @escaping NativeFn) {
         guard case .native(let n) = globalValue(name) else {
             bootProblems.append("\(name): no upstream spec")
             return
@@ -67,7 +67,7 @@ extension Interpreter {
     }
 
     /// Defines a native that upstream implements as a routine or generates at compile time.
-    func defNew(_ name: String, _ spec: String, _ fn: @escaping NativeFn) {
+    public func defNew(_ name: String, _ spec: String, _ fn: @escaping NativeFn) {
         guard let outer = try? Lexer.load(spec), case .block(let s)? = outer.cells.first else {
             bootProblems.append("\(name): bad spec")
             return
@@ -90,13 +90,18 @@ extension Interpreter {
 
     /// Loads one of the vendored Red files, resolves its directives and evaluates it. A failing
     /// top-level definition is reported and skipped rather than abandoning the whole file.
-    func bootFile(_ file: String) {
+    public func bootFile(_ file: String) {
         guard let raw = VendorLoader.source(file) else {
             bootProblems.append("missing vendored file \(file)")
             return
         }
         let (text, patchProblems) = VendorPatches.apply(file, raw)
         bootProblems.append(contentsOf: patchProblems)
+        bootSource(file, text)
+    }
+
+    /// Evaluates boot-time Red source, reporting failures under `file`.
+    public func bootSource(_ file: String, _ text: String) {
         let buf: BlockBuffer
         do {
             buf = try Lexer(text).scanAll()
@@ -115,6 +120,7 @@ extension Interpreter {
             bootProblems.append("\(file): directive failed: \(pendingErrorText())")
             return
         }
+        markCompiledBodies(buf)
         var pc = start
         while pc < buf.cells.count {
             let at = pc
@@ -172,6 +178,44 @@ extension Interpreter {
         }
         if let script = sub(sys, "script"), let i = field(script, "args") {
             script.values[i] = scriptArgs.isEmpty ? .none : .str(scriptArgs.joined(separator: " "))
+        }
+    }
+
+    private static let functionMakers: Set<String> = ["func", "function", "does", "has"]
+    private static let interpretedCallers: Set<String> = ["do", "do-safe"]
+
+    /// Flags the bodies of functions defined in vendored code as compiled code.
+    func markCompiledBodies(_ buf: BlockBuffer) {
+        let cells = buf.cells
+        for (i, cell) in cells.enumerated() {
+            if case .word(let w) = cell, Interpreter.functionMakers.contains(w.name.lowercased()) {
+                // the body is the last block argument: `does [body]`, `func [spec] [body]`
+                var k = i + 1
+                var body: BlockBuffer?
+                while k < cells.count, k <= i + 2, case .block(let b) = cells[k] {
+                    body = b.buf
+                    k += 1
+                }
+                if w.name.lowercased() != "does", k != i + 3 { body = nil }
+                if let body { markCompiled(body) }
+            }
+            if let b = cell.anyBlock { markCompiledBodies(b.buf) }
+        }
+    }
+
+    private func markCompiled(_ buf: BlockBuffer) {
+        buf.compiled = true
+        let cells = buf.cells
+        for (i, cell) in cells.enumerated() {
+            switch cell {
+            case .block(let b), .paren(let b):
+                // blocks handed to `do` are evaluated by the interpreter even in compiled Red
+                if i > 0, case .word(let w) = cells[i - 1], Interpreter.interpretedCallers.contains(w.name.lowercased()) {
+                    continue
+                }
+                markCompiled(b.buf)
+            default: break
+            }
         }
     }
 

@@ -3,6 +3,7 @@ import RedCore
 import RedView
 
 setvbuf(stdout, nil, _IOLBF, 0)
+ViewBoot.install()
 
 var args = Array(CommandLine.arguments.dropFirst())
 
@@ -43,6 +44,7 @@ case "--spike":
     exit(0)
 case "--boot-report":
     let I = Interpreter.booted()
+    if args.count > 1 { ViewBoot.boot(I, engine: args[1]) }
     for p in I.bootProblems { print(p) }
     print("\(I.bootProblems.count) boot problems")
     exit(I.bootProblems.isEmpty ? 0 : 1)
@@ -81,6 +83,12 @@ if let path = args.first {
         exit(1)
     }
     I.scriptArgs = Array(args.dropFirst())
+    // a script that names the View module in its header gets the GUI loaded first
+    let head = String(decoding: data.prefix(2000), as: UTF8.self)
+    if head.contains("Needs:") && head.range(of: "View", options: .caseInsensitive) != nil {
+        ViewBoot.boot(I, engine: head.contains("GUI-engine: 'test") ? "test" : "native")
+        for p in I.bootProblems { print("boot: \(p)") }
+    }
     exit(finish(I.execute(String(decoding: data, as: UTF8.self), isScript: true), echo: false) ?? 0)
 }
 

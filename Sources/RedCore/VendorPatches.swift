@@ -26,6 +26,11 @@ enum VendorPatches {
             file: "environment/system.red",
             anchor: "#system [logic/box stack/eval? null no]",
             replacement: "true"),
+        // the native start-up of the GUI backend: metrics, fonts, version
+        Patch(
+            file: "modules/view/backends/platform.red",
+            anchor: "#system [gui/init]",
+            replacement: "gui-init self"),
     ]
 
     /// Applies the patches for one file; returns the patched text and any anchors that did not

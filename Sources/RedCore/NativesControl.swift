@@ -35,6 +35,9 @@ extension Interpreter {
         let out = BlockBuffer()
         let buf = s.buf
         var pc = s.index
+        let savedMode = compiledMode
+        compiledMode = buf.compiled
+        defer { compiledMode = savedMode }
         while pc < buf.cells.count {
             nearBuf = buf
             nearPos = pc
@@ -155,6 +158,9 @@ extension Natives {
         I.def("any", "conds") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             guard case .block(let s) = I.stack[b] else { return .none }
             var pc = s.index
+            let savedMode = I.compiledMode
+            I.compiledMode = s.buf.compiled
+            defer { I.compiledMode = savedMode }
             while pc < s.buf.cells.count {
                 let v = try I.evalExpr(s.buf, &pc)
                 if v.isTruthy { return v }
@@ -165,6 +171,9 @@ extension Natives {
             guard case .block(let s) = I.stack[b] else { return .none }
             var pc = s.index
             var v = Value.logic(true)
+            let savedMode = I.compiledMode
+            I.compiledMode = s.buf.compiled
+            defer { I.compiledMode = savedMode }
             while pc < s.buf.cells.count {
                 v = try I.evalExpr(s.buf, &pc)
                 if !v.isTruthy { return .none }
@@ -405,6 +414,9 @@ extension Natives {
             let buf = cases.buf
             var pc = cases.index
             var result = Value.none
+            let savedMode = I.compiledMode
+            I.compiledMode = buf.compiled
+            defer { I.compiledMode = savedMode }
             while pc < buf.cells.count {
                 let cond = try I.evalExpr(buf, &pc)
                 if pc >= buf.cells.count {

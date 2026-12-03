@@ -488,6 +488,19 @@ extension Interpreter {
             return .unset
         case .native, .action, .routine:
             throw badMake(type, spec)
+        case .event:
+            // make event! [type: 'click face: f offset: 10x10 key: #"a" flags: [shift]]
+            guard case .block(let b) = spec else { throw badMake(type, spec) }
+            let e = EventObject(type: Symbols.intern("none"))
+            var pc = b.head
+            while pc < b.buf.cells.count {
+                guard case .setWord(let w) = b.buf.cells[pc] else { throw badMake(type, spec) }
+                pc += 1
+                guard pc < b.buf.cells.count else { throw badMake(type, spec) }
+                let v = try evalExpr(b.buf, &pc)
+                _ = try pathSet(.event(e), .word(Word(w.sym)), v, path: Series(BlockBuffer()))
+            }
+            return .event(e)
         default:
             if let hook = makeHook, let v = try hook(self, type, spec) { return v }
             return try to(type, spec)

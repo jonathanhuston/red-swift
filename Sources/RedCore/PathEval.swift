@@ -156,6 +156,11 @@ extension Interpreter {
         case .date(let d):
             guard let v = DateOps.field(d, sel) else { throw error("script", "invalid-path", .path(path), sel) }
             return v
+        case .event(let e):
+            var name = sel.anyWord?.name.lowercased() ?? ""
+            if case .integer(let n) = sel, n >= 1, Int(n) <= EventObject.fields.count { name = EventObject.fields[Int(n) - 1] }
+            guard let v = e.field(name) else { throw error("script", "invalid-path", .path(path), sel) }
+            return v
         case .bitset(let bs):
             switch sel {
             case .integer(let n): return .logic(n >= 0 && BitsetOps.contains(bs, UInt32(n)))
@@ -300,6 +305,20 @@ extension Interpreter {
             return .date(updated)
         case .bitset(let bs):
             try BitsetOps.apply(self, bs, sel, on: value.isTruthy)
+            return nil
+        case .event(let e):
+            switch sel.anyWord?.name.lowercased() ?? "" {
+            case "type":
+                guard let w = value.anyWord else { throw error("script", "invalid-arg", value) }
+                e.type = w.sym
+            case "face": e.face = value
+            case "window": e.window = value
+            case "offset": e.offset = value
+            case "key": e.key = value
+            case "picked": e.picked = value
+            case "flags": e.setFlags(from: value)
+            default: throw error("script", "invalid-path", .path(path), sel)
+            }
             return nil
         default:
             if let hook = pathSetHook, try hook(self, parent, sel, value) { return nil }

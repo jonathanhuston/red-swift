@@ -21,6 +21,8 @@ public final class Interpreter {
     var nearBuf: BlockBuffer?
     var nearPos = 0
 
+    /// True while evaluating a block of vendored, upstream-compiled code.
+    var compiledMode = false
     public var depth = 0
     /// How many loops, function bodies and `catch` blocks are running: `break`, `return` and
     /// `throw` outside of one raise an error on the spot, as upstream does.
@@ -55,6 +57,15 @@ public final class Interpreter {
     public var readHook: ((Interpreter, Int) throws(Signal) -> Value)?
     public var writeHook: ((Interpreter, Int) throws(Signal) -> Value)?
     var rng = RandomSource()
+
+    /// Swift implementations of upstream routines, by lower-case name; a `name: routine [...]`
+    /// definition in a vendored file becomes a native using its own spec and one of these.
+    public var routines: [String: NativeFn] = [:]
+    /// Holds the natives that stand in for upstream routines.
+    let routineHolder = Context(kind: .object)
+    /// Installed by RedView: loads the View module into an interpreter for a given GUI engine.
+    public static var viewBooter: ((Interpreter, String) -> Void)?
+    public var viewBooted = false
 
     /// Build configuration seen by preprocessor directives.
     var configCtx: Context?
@@ -177,6 +188,9 @@ public final class Interpreter {
         var result = Value.unset
         let savedBuf = nearBuf
         let savedPos = nearPos
+        let savedMode = compiledMode
+        compiledMode = buf.compiled
+        defer { compiledMode = savedMode }
         while pc < buf.cells.count {
             nearBuf = buf
             nearPos = pc
@@ -237,6 +251,7 @@ public final class Interpreter {
             let val = try get(w)
             switch val {
             case .function, .native:
+                if compiledMode, let c = w.ctx, c.kind == .function { return val }
                 return try invoke(val, name: w.sym, buf, &pc, path: nil, pathIndex: 0)
             case .unset:
                 throw error("script", "no-value", .word(w))

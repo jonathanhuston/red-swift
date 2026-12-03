@@ -13,6 +13,7 @@ extension Interpreter {
         let m = MapObject()
         m.put(.word("OS"), .word("macOS"))
         m.put(.word("GUI-engine"), .word(guiEngine))
+        m.put(.word("draw-engine"), .none)
         m.put(.word("modules"), .block([.word("View")]))
         m.put(.word("type"), .word("exe"))
         m.put(.word("gui-console?"), .logic(false))
@@ -119,7 +120,8 @@ extension Interpreter {
                         let path = resolveInclude(f.string, from: file)
                         var included = ContiguousArray<Value>()
                         if !skippedIncludes.contains(path.split(separator: "/").last.map(String.init) ?? path),
-                            let text = VendorLoader.source(path), let inc = try? Lexer(text).scanAll()
+                            let raw = VendorLoader.source(path),
+                            let inc = try? Lexer(patched(path, raw)).scanAll()
                         {
                             bind(inc, to: global)
                             try preprocess(inc, file: path)
@@ -139,12 +141,27 @@ extension Interpreter {
                     break
                 }
             case .setWord:
-                // name: routine [spec] [body]  ->  dropped; a native of that name takes its place
+                // name: routine [spec] [body]  ->  name: <native built from that spec>
                 let n = buf.cells.count
-                if i + 3 < n, case .word(let r) = buf.cells[i + 1], Symbols.canon(r.sym) == Interpreter.routineSym,
-                    case .block = buf.cells[i + 2], case .block = buf.cells[i + 3]
+                if i + 3 < n, case .setWord(let name) = buf.cells[i], case .word(let r) = buf.cells[i + 1],
+                    Symbols.canon(r.sym) == Interpreter.routineSym, case .block(let spec) = buf.cells[i + 2],
+                    case .block = buf.cells[i + 3]
                 {
-                    replace(buf, i..<(i + 4), with: [])
+                    let key = name.name.lowercased()
+                    let native = NativeObject(name: name.sym, spec: spec, isAction: false, call: CallSpec(spec: spec))
+                    if let fn = routines[key] {
+                        native.fn = fn
+                    } else {
+                        native.fn = { (I: Interpreter, _: Int) throws(Signal) -> Value in
+                            throw I.error("internal", "not-done", .word(key))
+                        }
+                    }
+                    // a native written inline would be called, so it is reached through a get-word
+                    let holder = routineHolder
+                    let slot = holder.add(Symbols.intern("routine-\(holder.count)"))
+                    holder.values[Int(slot)] = .native(native)
+                    replace(buf, (i + 1)..<(i + 4), with: [.getWord(Word(holder.syms[Int(slot)], ctx: holder, index: slot))])
+                    i += 2
                     continue
                 }
             case .block(let s), .paren(let s):
@@ -154,6 +171,12 @@ extension Interpreter {
             }
             i += 1
         }
+    }
+
+    private func patched(_ file: String, _ raw: String) -> String {
+        let (text, problems) = VendorPatches.apply(file, raw)
+        bootProblems.append(contentsOf: problems)
+        return text
     }
 
     /// Path of an included file relative to the file that includes it, with `..` resolved.

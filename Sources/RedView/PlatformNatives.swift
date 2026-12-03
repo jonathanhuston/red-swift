@@ -1,0 +1,194 @@
+import Foundation
+import RedCore
+
+/// Loads Red's View module into an interpreter and connects it to a backend. Upstream's
+/// `system/view/platform` routines keep their own specs; their bodies are the closures below.
+public enum ViewBoot {
+    public static func install() {
+        Interpreter.viewBooter = { I, engine in boot(I, engine: engine) }
+    }
+
+    public static func boot(_ I: Interpreter, engine: String) {
+        if I.viewBooted { return }
+        I.viewBooted = true
+        I.guiEngine = engine
+        let backend: ViewBackend = engine == "test" ? TestBackend() : makeNativeBackend()
+        register(I, backend)
+        I.bootFile("modules/view/view.red")
+        // draw.red is Red/System upstream; its one Red-level function is defined here
+        I.bootSource(
+            "draw", """
+            draw: function [
+                "Draws scalable vector graphics to an image"
+                image [image! pair!] "Image or size for an image"
+                cmd   [block!] "Draw commands"
+                /transparent "Make a transparent image, if pair! spec is used"
+                return: [image!]
+            ][
+                if pair? image [image: make image! either transparent [reduce [image 255.255.255.0]] [image]]
+                system/view/platform/draw-image image cmd
+                image
+            ]
+            """)
+    }
+
+    /// The backend used for real windows (AppKit arrives in milestone M4).
+    static func makeNativeBackend() -> ViewBackend { TestBackend() }
+
+    private static func faceArg(_ I: Interpreter, _ v: Value) throws(Signal) -> Context {
+        guard case .object(let c) = v else { throw I.error("script", "invalid-arg", v) }
+        return c
+    }
+
+    static func register(_ I: Interpreter, _ backend: ViewBackend) {
+        func routine(_ name: String, _ fn: @escaping NativeFn) { I.routines[name] = fn }
+
+        routine("make-null-handle") { (_: Interpreter, _: Int) throws(Signal) -> Value in .handle(HandleObject(id: 0)) }
+        routine("fetch-all-screens") { (_: Interpreter, _: Int) throws(Signal) -> Value in
+            .block(backend.screens().map { s -> Value in
+                .block([.pair(Int32(s.x), Int32(s.y)), .pair(Int32(s.width), Int32(s.height)), .float(s.scale), .handle(HandleObject(id: s.handle))])
+            })
+        }
+        routine("get-current-screen") { (_: Interpreter, _: Int) throws(Signal) -> Value in
+            .handle(HandleObject(id: backend.currentScreen()))
+        }
+        routine("get-screen-size") { (_: Interpreter, _: Int) throws(Signal) -> Value in
+            let s = backend.screens()[0]
+            return .pair(Int32(Double(s.width) / s.scale), Int32(Double(s.height) / s.scale))
+        }
+        routine("size-text") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let face = try faceArg(I, I.stack[b])
+            var text: String?
+            if let s = I.stack[b + 1].anyString { text = s.string }
+            if text == nil, let s = Face.get(face, "text").anyString { text = s.string }
+            guard let text else { return .none }
+            let size = backend.sizeText(I, face: face, text: text)
+            return .point2D(Float(size.width), Float(size.height))
+        }
+        routine("on-change-facet") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let owner = try faceArg(I, I.stack[b])
+            guard let word = I.stack[b + 1].anyWord, let action = I.stack[b + 3].anyWord else { return .none }
+            var index = 0
+            var part = 0
+            if case .integer(let n) = I.stack[b + 5] { index = Int(n) }
+            if case .integer(let n) = I.stack[b + 6] { part = Int(n) }
+            try backend.onChangeFacet(
+                I, owner: owner, word: word.sym, value: I.stack[b + 2], action: action.sym, new: I.stack[b + 4],
+                index: index, part: part)
+            return .none
+        }
+        routine("update-text") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
+        routine("update-font") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
+        routine("update-para") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            // flag the face's para facet as changed (bit 18)
+            if case .object(let face) = I.stack[b], case .block(let st) = Face.get(face, "state"), st.length >= 2,
+                case .integer(let mask) = st.buf.cells[st.head + 1]
+            {
+                st.buf.cells[st.head + 1] = .integer(mask | 0x40000)
+            }
+            return .none
+        }
+        routine("update-scroller") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
+        routine("destroy-view") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            try backend.destroyView(I, face: try faceArg(I, I.stack[b]), empty: I.stack[b + 1].isTruthy)
+            return .none
+        }
+        routine("detach-image") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
+        routine("update-view") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            switch I.stack[b] {
+            case .object(let face):
+                if Face.type(face) != "screen" { try backend.updateView(I, face: face) }
+            case .block(let faces):
+                for cell in Array(faces.buf.cells[faces.head...]) {
+                    if case .object(let face) = cell, Face.type(face) != "screen" { try backend.updateView(I, face: face) }
+                }
+            default: break
+            }
+            return .none
+        }
+        routine("refresh-window") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
+        routine("redraw") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            backend.redraw(I, face: try faceArg(I, I.stack[b]))
+            return .unset
+        }
+        routine("show-window") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .handle(let h) = I.stack[b] { backend.showWindow(I, handle: h.id) }
+            return .none
+        }
+        routine("make-view") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            var parent = 0
+            if case .handle(let h) = I.stack[b + 1] { parent = h.id }
+            return .handle(HandleObject(id: try backend.makeView(I, face: try faceArg(I, I.stack[b]), parent: parent)))
+        }
+        routine("draw-image") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
+        routine("draw-face") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
+        routine("do-event-loop") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            .logic(try backend.doEvents(I, noWait: I.stack[b].isTruthy))
+        }
+        routine("exit-event-loop") { (_: Interpreter, _: Int) throws(Signal) -> Value in
+            backend.exitEventLoop()
+            return .unset
+        }
+        routine("request-font") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
+        routine("request-file") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
+        routine("request-dir") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
+        routine("request-color") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
+        routine("text-box-metrics") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
+        routine("set-dark-mode") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
+        routine("support-dark-mode?") { (_: Interpreter, _: Int) throws(Signal) -> Value in .logic(false) }
+        routine("toggle-gpu") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
+
+        // view.red
+        routine("event?") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .event = I.stack[b] { return .logic(true) }
+            return .logic(false)
+        }
+        routine("send-event-os") { (_: Interpreter, _: Int) throws(Signal) -> Value in .logic(false) }
+        routine("find-flag?") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            guard let flag = I.stack[b + 1].anyWord else { return .logic(false) }
+            switch I.stack[b] {
+            case .word(let w): return .logic(Symbols.same(w.sym, flag.sym))
+            case .block(let list):
+                for cell in list.buf.cells[list.head...] {
+                    if let w = cell.anyWord, Symbols.same(w.sym, flag.sym) { return .logic(true) }
+                }
+                return .logic(false)
+            default: return .logic(false)
+            }
+        }
+        // test backend helper: an event built from a type word, a face and flag bits
+        routine("make-event-wrapper") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            guard let type = I.stack[b].anyWord else { throw I.error("script", "invalid-arg", I.stack[b]) }
+            let e = EventObject(type: type.sym)
+            e.face = I.stack[b + 1]
+            if case .integer(let bits) = I.stack[b + 2] {
+                let u = UInt32(bitPattern: bits)
+                e.flags = u & 0xFFFF_0000
+                let low = u & 0xFFFF
+                e.key = low == 0 ? .none : .char(low)
+                e.picked = .int(Int(low == 0 ? 1 : low))
+            }
+            e.offset = .pair(10, 10)
+            return .event(e)
+        }
+
+        // the backend's start-up, called from platform.red's `init` as `gui-init self`
+        I.defNew("gui-init", "[platform [object!]]") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            guard case .object(let platform) = I.stack[b] else { return .none }
+            Face.setQuiet(platform, "version", .tuple(backend.version))
+            Face.setQuiet(platform, "build", .integer(0))
+            Face.setQuiet(platform, "product", .integer(0))
+            let font = backend.systemFont()
+            let screen = backend.screens()[0]
+            let size = "\(Int(Double(screen.width) / screen.scale))x\(Int(Double(screen.height) / screen.scale))"
+            _ = try I.run("""
+                system/view/metrics/dpi: 72
+                system/view/metrics/screen-size: \(size)
+                system/view/fonts/system: "\(font.name)"
+                system/view/fonts/size: \(font.size)
+                extend system/view/metrics/misc [scroller: 17x17]
+                """)
+            return .none
+        }
+    }
+}

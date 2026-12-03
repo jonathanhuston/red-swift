@@ -106,6 +106,9 @@ public final class BlockBuffer {
     public var cells: ContiguousArray<Value>
     /// "New line before this cell" markers, kept only for blocks that have any (used by `mold`).
     public var nl: ContiguousArray<Bool>?
+    /// True for code from the vendored (upstream-compiled) function bodies. In such code a local
+    /// word that holds a function is a plain value, as it is in compiled Red.
+    public var compiled = false
     /// Owner for `on-deep-change*` events (set by `modify x 'owned`).
     public var owner: Context?
     public var ownerWord: Sym = -1
