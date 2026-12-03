@@ -166,6 +166,17 @@ extension Interpreter {
                 return .binary(Bin(BinaryBuffer(t.bytes)))
             case .bitset(let bs):
                 return .binary(Bin(BinaryBuffer(bs.bytes)))
+            case .issue(let w):
+                // hex digits, as in #FF8800
+                let hex = Array(w.name.unicodeScalars.map { $0.value })
+                guard hex.count % 2 == 0, hex.allSatisfy(isHexDigit) else { throw badTo(type, spec) }
+                var bytes = ContiguousArray<UInt8>()
+                var i = 0
+                while i < hex.count {
+                    bytes.append(UInt8(hexValue(hex[i]) << 4 | hexValue(hex[i + 1])))
+                    i += 2
+                }
+                return .binary(Bin(BinaryBuffer(bytes)))
             default:
                 return .binary(Bin(BinaryBuffer(try bytesOf(spec))))
             }

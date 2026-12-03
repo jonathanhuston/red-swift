@@ -123,9 +123,9 @@ public final class EventObject {
     public var type: Sym
     public var face: Value = .none
     public var window: Value = .none
-    public var offset: Value = .none
+    public var offset: Value = .pair(0, 0)
     public var key: Value = .none
-    public var picked: Value = .none
+    public var picked: Value = .integer(0)
     public var orientation: Value = .none
     public var flags: UInt32 = 0
 

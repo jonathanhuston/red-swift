@@ -558,8 +558,3 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         return nil
     }
 }
-
-/// Draw dialect rendering (filled in by milestone M5).
-enum DrawRenderer {
-    static func render(_ I: Interpreter, _ cmds: Series, in ctx: CGContext, size: CGSize) {}
-}

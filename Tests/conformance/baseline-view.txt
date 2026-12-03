@@ -1,17 +1,17 @@
 # file  minimum pass rate (%) for upstream's headless View tests
-draw-parse-test.red 71.3
-events-actors-test.red 94.2
+draw-parse-test.red 99.9
+events-actors-test.red 99.9
 face-facets-test.red 99.9
 face-tree-test.red 99.9
 face-types-test.red 99.9
 input-test.red 99.9
 make-face-test.red 99.9
 reactivity-test.red 99.9
-show-sync-test.red 91.6
+show-sync-test.red 95.7
 vid-actors-test.red 99.9
 vid-containers-test.red 99.9
 vid-errors-test.red 99.9
-vid-facets-test.red 97.0
+vid-facets-test.red 99.9
 vid-positioning-test.red 99.9
 vid-styles-test.red 99.9
 vid-window-test.red 99.9

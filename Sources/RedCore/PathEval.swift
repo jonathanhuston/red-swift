@@ -156,6 +156,44 @@ extension Interpreter {
         case .date(let d):
             guard let v = DateOps.field(d, sel) else { throw error("script", "invalid-path", .path(path), sel) }
             return v
+        case .image(let img):
+            switch sel {
+            case .word(let w):
+                switch w.name.lowercased() {
+                case "size": return .pair(Int32(img.width), Int32(img.height))
+                case "rgb":
+                    var out = ContiguousArray<UInt8>()
+                    out.reserveCapacity(img.width * img.height * 3)
+                    var i = 0
+                    while i < img.pixels.count {
+                        out.append(img.pixels[i])
+                        out.append(img.pixels[i + 1])
+                        out.append(img.pixels[i + 2])
+                        i += 4
+                    }
+                    return .binary(Bin(BinaryBuffer(out)))
+                case "alpha":
+                    var out = ContiguousArray<UInt8>()
+                    var i = 3
+                    while i < img.pixels.count {
+                        out.append(255 - img.pixels[i])
+                        i += 4
+                    }
+                    return .binary(Bin(BinaryBuffer(out)))
+                case "argb":
+                    return .binary(Bin(BinaryBuffer(img.pixels)))
+                default: throw error("script", "invalid-path", .path(path), sel)
+                }
+            case .integer(let n):
+                let i = (Int(n) - 1) * 4
+                guard n >= 1, i + 3 < img.pixels.count else { return .none }
+                return .tuple(Tuple([img.pixels[i], img.pixels[i + 1], img.pixels[i + 2], 255 - img.pixels[i + 3]]))
+            case .pair(let x, let y):
+                guard x >= 1, y >= 1, Int(x) <= img.width, Int(y) <= img.height else { return .none }
+                let i = ((Int(y) - 1) * img.width + Int(x) - 1) * 4
+                return .tuple(Tuple([img.pixels[i], img.pixels[i + 1], img.pixels[i + 2], 255 - img.pixels[i + 3]]))
+            default: throw error("script", "invalid-path", .path(path), sel)
+            }
         case .event(let e):
             var name = sel.anyWord?.name.lowercased() ?? ""
             if case .integer(let n) = sel, n >= 1, Int(n) <= EventObject.fields.count { name = EventObject.fields[Int(n) - 1] }

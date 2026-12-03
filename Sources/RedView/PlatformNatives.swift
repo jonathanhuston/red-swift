@@ -118,7 +118,8 @@ public enum ViewBoot {
                 for cell in Array(faces.buf.cells[faces.head...]) {
                     if case .object(let face) = cell, Face.type(face) != "screen" { try backend.updateView(I, face: face) }
                 }
-            default: break
+            default:
+                throw I.error("script", "invalid-arg", I.stack[b])
             }
             return .none
         }
@@ -136,7 +137,14 @@ public enum ViewBoot {
             if case .handle(let h) = I.stack[b + 1] { parent = h.id }
             return .handle(HandleObject(id: try backend.makeView(I, face: try faceArg(I, I.stack[b]), parent: parent)))
         }
-        routine("draw-image") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
+        routine("draw-image") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            // the block is always validated; rendering onto the image needs a graphics context
+            guard case .block(let cmds) = I.stack[b + 1] else { return .unset }
+            var parser = DrawParser(I, cmds)
+            let ops = try parser.parse()
+            if case .image(let img) = I.stack[b] { ImageRenderer.draw(ops, onto: img) }
+            return .unset
+        }
         routine("draw-face") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
         routine("do-event-loop") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             .logic(try backend.doEvents(I, noWait: I.stack[b].isTruthy))
