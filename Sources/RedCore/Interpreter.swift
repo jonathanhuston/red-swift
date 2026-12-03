@@ -23,6 +23,9 @@ public final class Interpreter {
 
     /// True while evaluating a block of vendored, upstream-compiled code.
     var compiledMode = false
+    /// True while `do` is evaluating a block: such code is interpreted even when it comes from a
+    /// compiled body (as in upstream, where a block handed to `do` or to a function is data).
+    var forceInterpreted = false
     public var depth = 0
     /// How many loops, function bodies and `catch` blocks are running: `break`, `return` and
     /// `throw` outside of one raise an error on the spot, as upstream does.
@@ -66,6 +69,8 @@ public final class Interpreter {
     /// Installed by RedView: loads the View module into an interpreter for a given GUI engine.
     public static var viewBooter: ((Interpreter, String) -> Void)?
     public var viewBooted = false
+    /// Extra natives other modules add to every interpreter at the end of boot.
+    public static var bootHooks: [(Interpreter) -> Void] = []
 
     /// Build configuration seen by preprocessor directives.
     var configCtx: Context?
@@ -74,6 +79,10 @@ public final class Interpreter {
     }
     /// True while directives are being resolved in a vendored boot file (as opposed to a user script).
     var expandingVendor = false
+    /// Set while loading a vendored file whose own rules mention directives as data.
+    var lenientDirectives = false
+    /// The conformance runner supplies quick-test natively, so it leaves `#include` alone.
+    var skipUserIncludes = false
     /// Path of the user script being run, for resolving its `#include`s.
     public var scriptFile: String?
     /// Included files that are deliberately left out (by file name).
@@ -211,7 +220,7 @@ public final class Interpreter {
         let savedBuf = nearBuf
         let savedPos = nearPos
         let savedMode = compiledMode
-        compiledMode = buf.compiled
+        compiledMode = buf.compiled && !forceInterpreted
         defer { compiledMode = savedMode }
         while pc < buf.cells.count {
             nearBuf = buf
@@ -507,9 +516,12 @@ public final class Interpreter {
             let saved = ctx.frameBase
             ctx.frameBase = base
             fnDepth += 1
+            let savedForce = forceInterpreted
+            forceInterpreted = false
             defer {
                 ctx.frameBase = saved
                 fnDepth -= 1
+                forceInterpreted = savedForce
             }
             do {
                 return try evalBlock(f.body.buf, f.body.index)

@@ -87,6 +87,11 @@ public enum Compare {
             return x.negative == y.negative && x.whole == y.whole && x.fraction == y.fraction
         case (.image(let x), .image(let y)): return x === y || (x.width == y.width && x.height == y.height && x.pixels == y.pixels)
         case (.handle(let x), .handle(let y)): return x.id == y.id
+        case (.string, .file), (.string, .url), (.string, .tag), (.string, .email), (.string, .ref),
+            (.file, .string), (.file, .url), (.url, .string), (.url, .file), (.tag, .string), (.email, .string),
+            (.ref, .string):
+            // string-like values of different types are equal when their text is
+            return compareText(a.anyString!, b.anyString!, caseSensitive: false) == 0
         case (.vector(let x), .vector(let y)):
             return x.buf.elementType == y.buf.elementType && blocksEqual(x, y, strict: false)
         case (.event(let x), .event(let y)): return x === y

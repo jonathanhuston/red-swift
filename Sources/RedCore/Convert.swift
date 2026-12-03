@@ -143,7 +143,6 @@ extension Interpreter {
             case .block(let blk), .paren(let blk), .hash(let blk):
                 chars = []
                 for (i, cell) in blk.buf.cells[blk.head...].enumerated() {
-                    if type == .file && i > 0 { chars.append(0x2F) }
                     if type == .url && i == 1 { chars.append(contentsOf: scalars("://")) }
                     if type == .url && i > 1 { chars.append(0x2F) }
                     chars.append(contentsOf: scalars(Molder.form(cell)))

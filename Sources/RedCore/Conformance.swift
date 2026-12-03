@@ -102,6 +102,21 @@ public enum Conformance {
             return report
         }
         I.bind(buf, to: I.global)
+        I.scriptFile = path
+        // resolve #if / #do / #switch in the test file; quick-test's own include is skipped below
+        var k = 0
+        while k + 1 < buf.cells.count {
+            if case .issue(let w) = buf.cells[k], w.name.lowercased() == "include", case .file(let f) = buf.cells[k + 1],
+                f.string.hasSuffix("quick-test.red")
+            {
+                buf.cells.removeSubrange(k..<(k + 2))
+                buf.nl = nil
+                break
+            }
+            k += 1
+        }
+        FileManager.default.changeCurrentDirectoryPath((path as NSString).deletingLastPathComponent)
+        try? I.preprocessUser(buf, file: path)
         report.total = countAsserts(buf)
         let dir = (path as NSString).deletingLastPathComponent
         FileManager.default.changeCurrentDirectoryPath(dir)

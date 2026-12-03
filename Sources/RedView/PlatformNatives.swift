@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RedCore
 
@@ -6,6 +7,18 @@ import RedCore
 public enum ViewBoot {
     public static func install() {
         Interpreter.viewBooter = { I, engine in boot(I, engine: engine) }
+        Interpreter.bootHooks.append { I in
+            // the clipboard lives in AppKit, so its natives are defined here
+            I.defNew("read-clipboard", "[\"Return the contents of the system clipboard\"]") { (_: Interpreter, _: Int) throws(Signal) -> Value in
+                guard let s = NSPasteboard.general.string(forType: .string) else { return .none }
+                return .str(s)
+            }
+            I.defNew("write-clipboard", "[\"Write content to the system clipboard\" data [any-type!]]") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                return .logic(pb.setString(Molder.form(I.stack[b]), forType: .string))
+            }
+        }
     }
 
     /// Windows are built and drawn but never shown (for scripted checks).

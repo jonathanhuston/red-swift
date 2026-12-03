@@ -18,6 +18,7 @@ extension Interpreter {
         m.put(.word("draw-engine"), .none)
         m.put(.word("modules"), .block([.word("View")]))
         m.put(.word("type"), .word("exe"))
+        m.put(.word("target"), .word("macOS"))
         m.put(.word("gui-console?"), .logic(false))
         m.put(.word("debug?"), .logic(false))
         c.values[0] = .map(m)
@@ -58,6 +59,12 @@ extension Interpreter {
 
     /// Resolves directives in a user script (`file` is its path, for includes).
     public func preprocessUser(_ buf: BlockBuffer, file: String) throws(Signal) {
+        // upstream's own preprocessor (macros included) once it is loaded
+        let upstream = globalValue("expand-directives")
+        if case .function = upstream, !skipUserIncludes {
+            _ = try apply(upstream, [.block(Series(buf))], name: Symbols.intern("expand-directives"))
+            return
+        }
         guard hasDirectives(buf) else { return }
         let saved = expandingVendor
         expandingVendor = false
@@ -84,6 +91,24 @@ extension Interpreter {
     private func expand(_ buf: BlockBuffer, file: String) throws(Signal) {
         var i = 0
         while i < buf.cells.count {
+            if lenientDirectives, case .issue = buf.cells[i] {
+                // in a file that also names directives as data, one that does not resolve is left alone
+                let before = buf.cells.count
+                do {
+                    try expandOne(buf, &i, file: file)
+                } catch {
+                    errorValue = .none
+                    if buf.cells.count == before { i += 1 }
+                }
+                continue
+            }
+            try expandOne(buf, &i, file: file)
+        }
+    }
+
+    /// Handles the cell at `i` (expanding a directive there if it is one) and advances `i`.
+    private func expandOne(_ buf: BlockBuffer, _ i: inout Int, file: String) throws(Signal) {
+        do {
             switch buf.cells[i] {
             case .issue(let w):
                 let n = buf.cells.count
@@ -91,7 +116,7 @@ extension Interpreter {
                 case "system", "system-global":
                     if i + 1 < n, case .block = buf.cells[i + 1] {
                         replace(buf, i..<(i + 2), with: isValuePosition(buf, i) ? [.none] : [])
-                        continue
+                        return
                     }
                 case "do":
                     var j = i + 1
@@ -108,7 +133,7 @@ extension Interpreter {
                             let result = try evalBlock(code.buf, code.index)
                             replace(buf, i..<(j + 1), with: keep ? [result] : [])
                         }
-                        continue
+                        return
                     }
                 case "if":
                     var pc = i + 1
@@ -117,14 +142,14 @@ extension Interpreter {
                         throw error("script", "invalid-arg", buf.cells[i])
                     }
                     replace(buf, i..<(pc + 1), with: cond.isTruthy ? ContiguousArray(body.buf.cells) : [])
-                    continue
+                    return
                 case "either":
                     var pc = i + 1
                     let cond = try evalExpr(buf, &pc)
                     guard pc + 1 < buf.cells.count, case .block(let a) = buf.cells[pc], case .block(let b) = buf.cells[pc + 1]
                     else { throw error("script", "invalid-arg", buf.cells[i]) }
                     replace(buf, i..<(pc + 2), with: ContiguousArray((cond.isTruthy ? a : b).buf.cells))
-                    continue
+                    return
                 case "switch":
                     var pc = i + 1
                     let value = try evalExpr(buf, &pc)
@@ -149,8 +174,9 @@ extension Interpreter {
                         k += 1
                     }
                     replace(buf, i..<(pc + 1), with: chosen)
-                    continue
+                    return
                 case "include":
+                    if !expandingVendor && skipUserIncludes { break }
                     if i + 1 < n, case .file(let f) = buf.cells[i + 1] {
                         let path = resolveInclude(f.string, from: file)
                         var included = ContiguousArray<Value>()
@@ -182,7 +208,7 @@ extension Interpreter {
                         }
                         replace(buf, i..<(i + 2), with: included)
                         i += included.count
-                        continue
+                        return
                     }
                 default:
                     break
@@ -209,7 +235,7 @@ extension Interpreter {
                     holder.values[Int(slot)] = .native(native)
                     replace(buf, (i + 1)..<(i + 4), with: [.getWord(Word(holder.syms[Int(slot)], ctx: holder, index: slot))])
                     i += 2
-                    continue
+                    return
                 }
             case .block(let s), .paren(let s):
                 try expand(s.buf, file: file)

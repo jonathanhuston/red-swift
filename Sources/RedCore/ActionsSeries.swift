@@ -147,7 +147,7 @@ extension Interpreter {
         case .text(let type, let t):
             let chars = t.buf.s
             guard i < limit else { return nil }
-            @inline(__always) func fold(_ c: UInt32) -> UInt32 { o.caseSensitive ? c : Compare.foldCase(c) }
+            @inline(__always) func fold(_ c: UInt32) -> UInt32 { (o.caseSensitive || o.same) ? c : Compare.foldCase(c) }
             switch value {
             case .char(let c):
                 return fold(chars[i]) == fold(c) ? 1 : nil
@@ -569,7 +569,7 @@ extension Natives {
                 var o = try findOptions(I, b, s)
                 o.match = I.on(b, 15)
                 guard let (i, n) = I.findIn(s, value, o) else { return .none }
-                return s.at((I.on(b, 14) || o.match) ? i + n : i)
+                return s.at(I.on(b, 14) ? i + n : i)
             }
         }
         I.def("select", "series value part length only case same any with wild skip size last reverse") { (I: Interpreter, b: Int) throws(Signal) -> Value in

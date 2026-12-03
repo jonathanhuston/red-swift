@@ -27,6 +27,13 @@ extension Interpreter {
         bootFile("environment/reactivity.red")
         bootFile("environment/networking.red")
         bootFile("environment/console/help.red")
+        bootFile("environment/codecs/JSON.red")
+        bootFile("environment/codecs/CSV.red")
+        // its rules also name the directives as data; those are left alone
+        lenientDirectives = true
+        bootFile("utils/preprocessor.r")
+        lenientDirectives = false
+        for hook in Interpreter.bootHooks { hook(self) }
     }
 
     /// Reads `name: make native! [[spec] #get-definition X]` forms and defines each name.
@@ -90,18 +97,18 @@ extension Interpreter {
 
     /// Loads one of the vendored Red files, resolves its directives and evaluates it. A failing
     /// top-level definition is reported and skipped rather than abandoning the whole file.
-    public func bootFile(_ file: String) {
+    public func bootFile(_ file: String, directives: Bool = true) {
         guard let raw = VendorLoader.source(file) else {
             bootProblems.append("missing vendored file \(file)")
             return
         }
         let (text, patchProblems) = VendorPatches.apply(file, raw)
         bootProblems.append(contentsOf: patchProblems)
-        bootSource(file, text)
+        bootSource(file, text, directives: directives)
     }
 
     /// Evaluates boot-time Red source, reporting failures under `file`.
-    public func bootSource(_ file: String, _ text: String) {
+    public func bootSource(_ file: String, _ text: String, directives: Bool = true) {
         let buf: BlockBuffer
         do {
             buf = try Lexer(text).scanAll()
@@ -117,7 +124,7 @@ extension Interpreter {
         expandingVendor = true
         defer { expandingVendor = false }
         do {
-            try preprocess(buf, file: file)
+            if directives { try preprocess(buf, file: file) }
         } catch {
             bootProblems.append("\(file): directive failed: \(pendingErrorText())")
             return
@@ -219,6 +226,54 @@ extension Interpreter {
             default: break
             }
         }
+    }
+
+    /// Decodes JSON backslash escapes in a string, in place (upstream's `unescape` routine).
+    func jsonUnescape(_ v: Value) throws(Signal) -> Value {
+        guard case .string(let str) = v else { throw error("script", "invalid-arg", v) }
+        let src = Array(str.buf.s[str.head...])
+        var out = ContiguousArray<UInt32>()
+        var i = 0
+        func hex4(_ at: Int) -> UInt32? {
+            guard at + 4 <= src.count else { return nil }
+            var v: UInt32 = 0
+            for k in 0..<4 {
+                guard isHexDigit(src[at + k]) else { return nil }
+                v = v << 4 | hexValue(src[at + k])
+            }
+            return v
+        }
+        while i < src.count {
+            let c = src[i]
+            if c != 0x5C || i + 1 >= src.count {
+                out.append(c)
+                i += 1
+                continue
+            }
+            let e = src[i + 1]
+            i += 2
+            switch e {
+            case 0x62: out.append(8)
+            case 0x66: out.append(12)
+            case 0x6E: out.append(10)
+            case 0x72: out.append(13)
+            case 0x74: out.append(9)
+            case 0x75:
+                guard var cp = hex4(i) else { throw error("script", "invalid-data", v) }
+                i += 4
+                // a surrogate pair written as two \u escapes
+                if cp >= 0xD800 && cp <= 0xDBFF, i + 1 < src.count, src[i] == 0x5C, src[i + 1] == 0x75,
+                    let low = hex4(i + 2), low >= 0xDC00, low <= 0xDFFF
+                {
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00)
+                    i += 6
+                }
+                out.append(cp)
+            default: out.append(e)
+            }
+        }
+        str.buf.s.replaceSubrange(str.head..., with: out)
+        return v
     }
 
     func pendingErrorText() -> String {

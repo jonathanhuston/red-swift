@@ -17,7 +17,7 @@ enum VendorPatches {
         Patch(
             file: "environment/system.red",
             anchor: "config: context #do keep [reduce [load find mold config to-char 91]]",
-            replacement: "config: context [OS: 'macOS GUI-engine: 'native modules: [View] type: 'exe]"),
+            replacement: "config: context [OS: 'macOS OS-version: 0 target: 'macOS GUI-engine: 'native modules: [View] type: 'exe debug?: no dev-mode?: no cpu-version: 8.0 ABI: none]"),
         Patch(
             file: "environment/system.red",
             anchor: "platform: #do keep [to-lit-word config/OS]",

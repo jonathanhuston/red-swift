@@ -475,6 +475,9 @@ extension Natives {
                     if let w = I.stack[b + 5].anyWord { try I.set(w, Value.list(v.type, Series(s.buf, pc))) }
                     return result
                 }
+                let savedForce = I.forceInterpreted
+                I.forceInterpreted = true
+                defer { I.forceInterpreted = savedForce }
                 return try I.evalBlock(s.buf, s.index)
             case .string(let s):
                 let buf = try I.load(s.string)

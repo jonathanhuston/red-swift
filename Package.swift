@@ -18,7 +18,8 @@ let package = Package(
             swiftSettings: isolation + [
                 // the evaluator indexes its value stack constantly; dynamic exclusivity checks cost a lot there
                 .unsafeFlags(["-enforce-exclusivity=unchecked"], .when(configuration: .release))
-            ]),
+            ],
+            linkerSettings: [.linkedLibrary("z")]),
         .target(name: "RedView", dependencies: ["RedCore"], swiftSettings: isolation),
         .systemLibrary(name: "CEditLine"),
         .executableTarget(
