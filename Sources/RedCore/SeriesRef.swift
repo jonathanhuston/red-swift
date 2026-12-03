@@ -70,7 +70,7 @@ extension Interpreter {
     func partCount(_ s: SeriesRef, _ part: Value) throws(Signal) -> Int {
         switch part {
         case .integer(let n): return Int(n)
-        case .float(let f): return Int(f)
+        case .float(let f): return safeInt(f)
         default:
             guard let other = SeriesRef(part), other.sameBuffer(s) else { throw error("script", "invalid-part", part) }
             return other.index - s.index

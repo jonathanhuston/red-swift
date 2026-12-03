@@ -94,7 +94,7 @@ public enum DateOps {
             return make(days: days, time: time, zone: zone)
         case 5, 12:
             switch v {
-            case .time(let z): return make(days: days, time: time ?? 0, zone: Int(z / 60))
+            case .time(let z): return make(days: days, time: time ?? 0, zone: safeInt(z / 60))
             case .integer(let z): return make(days: days, time: time ?? 0, zone: Int(z) * 60)
             default: return nil
             }
@@ -139,7 +139,7 @@ public enum DateOps {
             let days = DateMath.daysFromCivil(Int(d.year), Int(d.month), Int(d.day))
             let whole = f.rounded(.towardZero)
             let frac = (f - whole) * 86400
-            return .date(make(days: days + Int(sign * whole), time: (d.hasTime || frac != 0) ? d.time + sign * frac : nil, zone: Int(d.zone)))
+            return .date(make(days: days + safeInt(sign * whole), time: (d.hasTime || frac != 0) ? d.time + sign * frac : nil, zone: Int(d.zone)))
         case (.date(let x), .date(let y)) where op == .sub:
             let dx = DateMath.daysFromCivil(Int(x.year), Int(x.month), Int(x.day))
             let dy = DateMath.daysFromCivil(Int(y.year), Int(y.month), Int(y.day))

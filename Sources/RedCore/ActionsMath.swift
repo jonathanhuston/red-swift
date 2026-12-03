@@ -231,12 +231,12 @@ extension Natives {
             case .integer(let i):
                 if !I.on(b, 1) { return v }
                 let out = apply(Double(i))
-                return scaleIsFloat ? .float(out) : .int(Int(out))
+                return scaleIsFloat ? .float(out) : .int(safeInt(out))
             case .float(let f):
                 let out = apply(f)
                 if I.on(b, 1) && !scaleIsFloat {
                     guard out >= -2147483648, out <= 2147483647 else { return .float(out) }
-                    return .int(Int(out))
+                    return .int(safeInt(out))
                 }
                 return .float(out)
             case .percent(let f):
@@ -245,7 +245,7 @@ extension Natives {
             case .time(let t):
                 return .time(apply(t))
             case .pair(let x, let y):
-                return .pair(Int32(apply(Double(x))), Int32(apply(Double(y))))
+                return .pair(Int32(clamping: safeInt(apply(Double(x)))), Int32(clamping: safeInt(apply(Double(y)))))
             case .point2D(let x, let y):
                 return .point2D(Float(apply(Double(x))), Float(apply(Double(y))))
             default:
@@ -334,7 +334,7 @@ extension Natives {
             guard let x = Numeric.double(I.stack[b]), let y = Numeric.double(I.stack[b + 1]) else {
                 throw I.error("script", "invalid-arg", I.stack[b])
             }
-            return .pair(Int32(clamping: Int(x)), Int32(clamping: Int(y)))
+            return .pair(Int32(clamping: safeInt(x)), Int32(clamping: safeInt(y)))
         }
         I.def("as-point2D", "x y") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             guard let x = Numeric.double(I.stack[b]), let y = Numeric.double(I.stack[b + 1]) else {

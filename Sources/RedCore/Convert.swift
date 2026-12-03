@@ -63,7 +63,7 @@ extension Interpreter {
                 guard f.isFinite, f >= -2147483648.99, f <= 2147483647.99 else { throw error("script", "type-limit", .datatype(.integer)) }
                 return .integer(Int32(f.rounded(.towardZero)))
             case .char(let c): return .integer(Int32(c))
-            case .time(let t): return .integer(Int32(clamping: Int(t.rounded(.towardZero))))
+            case .time(let t): return .integer(Int32(clamping: safeInt(t.rounded(.towardZero))))
             case .logic(let l): return .integer(l ? 1 : 0)
             case .date(let d): return .integer(Int32(clamping: Int(DateOps.instant(d))))
             case .string(let s), .tag(let s), .file(let s), .url(let s), .email(let s), .ref(let s):
@@ -197,15 +197,15 @@ extension Interpreter {
         case .pair:
             switch spec {
             case .integer(let i): return .pair(i, i)
-            case .float(let f): return .pair(Int32(clamping: Int(f)), Int32(clamping: Int(f)))
+            case .float(let f): return .pair(Int32(clamping: safeInt(f)), Int32(clamping: safeInt(f)))
             case .point2D(let x, let y):
                 guard x.isFinite, y.isFinite else { throw badTo(type, spec) }
-                return .pair(Int32(clamping: Int(x)), Int32(clamping: Int(y)))
+                return .pair(Int32(clamping: safeInt(Double(x))), Int32(clamping: safeInt(Double(y))))
             case .block(let blk):
                 guard blk.length == 2, let x = Numeric.double(blk.buf.cells[blk.head]),
                     let y = Numeric.double(blk.buf.cells[blk.head + 1])
                 else { throw badTo(type, spec) }
-                return .pair(Int32(clamping: Int(x)), Int32(clamping: Int(y)))
+                return .pair(Int32(clamping: safeInt(Double(x))), Int32(clamping: safeInt(Double(y))))
             case .string(let s):
                 guard let v = loadOne(s.string), case .pair = v else { throw badTo(type, spec) }
                 return v
@@ -293,7 +293,7 @@ extension Interpreter {
                     if case .time(let t) = c[3] {
                         time = t
                         if c.count > 4 {
-                            if case .time(let z) = c[4] { zone = Int(z / 60) }
+                            if case .time(let z) = c[4] { zone = safeInt(z / 60) }
                             if case .integer(let z) = c[4] { zone = Int(z) * 60 }
                         }
                     } else {

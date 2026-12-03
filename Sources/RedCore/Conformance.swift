@@ -12,7 +12,7 @@ public enum Conformance {
         /// Assertions written in the file, counted lexically.
         public var total = 0
         public var notes: [String] = []
-        public var rate: Double { total == 0 ? 0 : Double(passed) / Double(total) }
+        public var rate: Double { total == 0 ? 0 : Swift.min(1, Double(passed) / Double(total)) }
     }
 
     private static func countAsserts(_ buf: BlockBuffer) -> Int {
@@ -137,7 +137,12 @@ public enum Conformance {
         var notes = false
         var files: [String] = []
         for a in args {
-            if a == "--notes" { notes = true } else { files.append(a) }
+            if a == "--notes" {
+                notes = true
+            } else {
+                // absolute, because each run changes into the test's own folder
+                files.append(URL(fileURLWithPath: a).standardizedFileURL.path)
+            }
         }
         var passed = 0
         var total = 0

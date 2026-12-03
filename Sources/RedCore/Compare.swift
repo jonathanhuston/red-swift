@@ -104,9 +104,17 @@ public enum Compare {
         return equal(a, b)
     }
 
+    /// Pairs of buffers being compared, so cyclic structures terminate (a pair met again is
+    /// taken as equal, which makes two cycles of the same shape equal).
+    private static var inProgress: [(ObjectIdentifier, ObjectIdentifier)] = []
+
     static func blocksEqual(_ x: Series, _ y: Series, strict: Bool) -> Bool {
         if x.buf === y.buf && x.index == y.index { return true }
         guard x.length == y.length else { return false }
+        let key = (ObjectIdentifier(x.buf), ObjectIdentifier(y.buf))
+        if inProgress.contains(where: { $0.0 == key.0 && $0.1 == key.1 }) { return true }
+        inProgress.append(key)
+        defer { inProgress.removeLast() }
         var i = x.head
         var j = y.head
         while i < x.buf.cells.count {

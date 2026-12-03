@@ -113,9 +113,10 @@ public enum Molder {
             out += "-"
             time = -time
         }
+        if !time.isFinite { return out + (time.isNaN ? "1.#NaN" : "1.#INF") }
         time = (time * 1e6).rounded() / 1e6
-        let hours = Int(time / 3600)
-        let minutes = Int((time - Double(hours) * 3600) / 60)
+        let hours = safeInt(time / 3600)
+        let minutes = safeInt((time - Double(hours) * 3600) / 60)
         var secs = time - Double(hours) * 3600 - Double(minutes) * 60
         if secs < 0 { secs = 0 }
         out += String(hours) + ":" + (minutes < 10 ? "0" : "") + String(minutes) + ":"

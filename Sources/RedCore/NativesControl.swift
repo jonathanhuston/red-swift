@@ -181,7 +181,7 @@ extension Natives {
             var n: Int
             switch I.stack[b] {
             case .integer(let i): n = Int(i)
-            case .float(let f): n = Int(f)
+            case .float(let f): n = safeInt(f)
             default: n = 0
             }
             var result = Value.none
@@ -196,7 +196,7 @@ extension Natives {
             var n: Int
             switch I.stack[b + 1] {
             case .integer(let i): n = Int(i)
-            case .float(let f): n = Int(f)
+            case .float(let f): n = safeInt(f)
             default: n = 0
             }
             var result = Value.none

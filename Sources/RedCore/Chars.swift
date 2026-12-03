@@ -16,6 +16,14 @@
     return c - 87
 }
 
+/// Float to integer without trapping: NaN becomes 0 and out-of-range values are clamped.
+@inline(__always) func safeInt(_ d: Double) -> Int {
+    if d.isNaN { return 0 }
+    if d >= 9.0e15 { return 9_000_000_000_000_000 }
+    if d <= -9.0e15 { return -9_000_000_000_000_000 }
+    return Int(d)
+}
+
 func scalars(_ s: String) -> ContiguousArray<UInt32> {
     ContiguousArray(s.unicodeScalars.lazy.map { $0.value })
 }
