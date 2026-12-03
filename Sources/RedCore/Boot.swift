@@ -156,6 +156,15 @@ extension Interpreter {
         }
     }
 
+    /// Publishes the script's command-line arguments as `system/options/args` (a block of
+    /// strings) and `system/script/args` (one string), as upstream does.
+    public func setScriptArguments(_ args: [String]) {
+        scriptArgs = args
+        setGlobal("__args", args.isEmpty ? .none : .block(args.map { .str($0) }))
+        setGlobal("__argline", args.isEmpty ? .none : .str(args.joined(separator: " ")))
+        _ = execute("system/options/args: __args system/script/args: __argline unset [__args __argline]")
+    }
+
     /// Fills in the parts of `system` that upstream sets from Red/System or at compile time.
     func finishSystemObject() {
         guard case .object(let sys) = globalValue("system") else {

@@ -12,6 +12,7 @@ extension Natives {
         registerIO(I)
         registerParse(I)
         registerCodecs(I)
+        registerProcess(I)
     }
 
     /// Definitions that must win over what the Red-level files define.

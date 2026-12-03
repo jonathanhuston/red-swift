@@ -105,7 +105,7 @@ if let path = args.first {
         print("*** Access Error: cannot open: \(path)")
         exit(1)
     }
-    I.scriptArgs = Array(args.dropFirst())
+    I.setScriptArguments(Array(args.dropFirst()))
     I.scriptFile = URL(fileURLWithPath: path).standardizedFileURL.path
     // as upstream's do-file: a script runs with its own folder as the current directory
     let scriptDir = URL(fileURLWithPath: I.scriptFile!).deletingLastPathComponent().path

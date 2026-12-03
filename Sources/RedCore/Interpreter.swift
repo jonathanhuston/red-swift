@@ -60,6 +60,10 @@ public final class Interpreter {
     public var readHook: ((Interpreter, Int) throws(Signal) -> Value)?
     public var writeHook: ((Interpreter, Int) throws(Signal) -> Value)?
     var rng = RandomSource()
+    /// Supplies console lines for `ask`/`input` (the REPL installs one that uses its line editor).
+    public var readLineHook: (() -> String?)?
+    /// Set from a signal handler when Ctrl-C is pressed; checked wherever the step budget is.
+    public nonisolated(unsafe) static var haltRequested = false
 
     /// Swift implementations of upstream routines, by lower-case name; a `name: routine [...]`
     /// definition in a vendored file becomes a native using its own spec and one of these.
@@ -453,7 +457,7 @@ public final class Interpreter {
             throw error("internal", "stack-overflow")
         }
         budget -= 1
-        if budget <= 0 {
+        if budget <= 0 || Interpreter.haltRequested {
             depth -= 1
             throw .halt
         }

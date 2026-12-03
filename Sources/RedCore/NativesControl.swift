@@ -9,7 +9,7 @@ extension Interpreter {
     @inline(__always)
     func loopPass(_ body: Series, _ result: inout Value) throws(Signal) -> Bool {
         budget -= 1
-        if budget <= 0 { throw .halt }
+        if budget <= 0 || Interpreter.haltRequested { throw .halt }
         loopDepth += 1
         defer { loopDepth -= 1 }
         continued = false

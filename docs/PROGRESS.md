@@ -141,9 +141,32 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 - Ruling: pointing at a real menu or an open drop-list was not scripted (they run a modal tracking loop that swallows the posted events); menus were checked by picking items by id, drop-lists by rendering only. Hover (`over`) and the file/folder panels were not exercised.
 - Not done from the M6 list: `request-font`, `camera`, live key events inside `field`/`area` (they report `change`, `enter`, `focus`, `unfocus`), window flags `modal`/`popup`/`no-min`/`no-max` beyond title and resize.
 
+## M7 — general CLI apps
+
+- `vector!` as a typed series (brought forward from M8 because the append/insert/change tests need it).
+- Series semantics from upstream's tests: `index?` reports the stored position of a past-tail series, `/part` rules for strings and binaries, paths are spliced like blocks, `reverse/skip`, `copy/part` with a pair, `copy/deep` reports `no-cycle`, `find/match` returns the match position, `find/same` on strings is case-sensitive, string-like values of different types compare equal by text.
+- Dates: `make date!` from every block form (time or h/m/s, zone as time or h/m), setting `weekday`, `week` and `isoweek`.
+- Codecs (`Codecs.swift`): `checksum` (CRC32, adler32, TCP, MD5, SHA1/256/384/512, HMAC with `/with`), `enbase`/`debase` (64, 58, 16, 2, with comments), `compress`/`decompress` (gzip, zlib, deflate). Upstream's `JSON.red` and `CSV.red` are loaded; `load`/`save` pick them by file suffix.
+- Preprocessor: upstream's `utils/preprocessor.r` is loaded, so user scripts get `#macro`, `#do`, `#if`/`#either`/`#switch`/`#case`, `#include` and `#process` exactly as upstream; `system/build/config` carries `OS`, `target`, `GUI-engine`, `modules`.
+- Compiled-body mode refined: a block evaluated by `do` is interpreted even when it sits in a vendored function (upstream's `collect` rebinding `keep` relies on that), until the next function call.
+- Console and processes (`NativesProcess.swift`): `ask` (`/hide`), `input`, `call` with `/wait /output /error /input /shell /console`, `browse`, `query`, `rename`; `system/options/args` and `system/script/args`; `quit/return` sets the exit status.
+- Network: `read` and `write` on `http(s)` URLs with `/binary /lines /info`, and `write url [METHOD [headers] body]`.
+- Clipboard: `read-clipboard`, `write-clipboard`.
+- REPL: Ctrl-C halts a running evaluation.
+- **Checks:** `Tests/fixtures/cli.red` run by `swift test` with arguments and piped input (args, `ask`, `call` exit code/stdout/stderr/stdin pipe, JSON and CSV round trips, line files, append, directories, delete, SHA-256, base64, gzip, env, exit status 7); `Tests/fixtures/macro.red` for macros; `read/info https://example.com` returned status 200 when tried by hand (not in the automated tests, which stay offline).
+- Conformance: the baseline now covers 57 unit files. M7 list: series 91.5, append 89.6, insert 95.3, change 91.7, find 94.3, select 100, replace 90.2, move 86.0, mold 85.2, load 91.1, convert 90.8, date 95.6, file 100, url 100, serialization 94.1, json 89.4, csv 100, checksum 90.4, debase 100, enbase 100, preprocessor 100, clipboard 100; `functions-test.red` 95.7.
+- Tests: `swift test` → 29 passed.
+- M7 complete.
+
+### Rulings
+
+- Ruling: `decompress-test.red` stays at 70.7% — the rest is Zstandard, which macOS does not ship a public library for — cost if wrong: a script using `compress`/`decompress` with `'zstd` gets an error.
+- Ruling: `ask` and `input` read plain lines (no line editing inside a running script); at the REPL prompt libedit still applies.
+- Ruling: Ctrl-C at an idle prompt is not handled specially (it sets the halt flag, which the next evaluation clears).
+- Ruling: a compiler crash in Swift 6.4 (a typed-throw closure assigned directly into a dictionary) is avoided by registering routines through a helper function.
+
 ## Not started
 
-- M7 (CLI breadth: `ask`/`input`, `call`, HTTP, JSON/CSV, checksums, compression, clipboard, full `date!`, upstream preprocessor for user scripts).
 - M8 (Draw gradients/patterns/shape, image codecs, rich-text, `vector!`, `money!` arithmetic, indexed `hash!`).
 - M9 (hardening against the whole unit suite, `do/trace`).
 

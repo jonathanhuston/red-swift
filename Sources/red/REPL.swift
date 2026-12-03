@@ -31,6 +31,8 @@ final class REPL {
     }
 
     func run() {
+        // Ctrl-C stops a running evaluation and returns to the prompt
+        signal(SIGINT) { _ in Interpreter.haltRequested = true }
         print("--== Red (red-swift) ==--")
         print("Type HELP for starting information.\n")
         let mailbox = self.mailbox
@@ -71,6 +73,7 @@ final class REPL {
             let code = pending
             pending = ""
             if code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+            Interpreter.haltRequested = false
             switch I.execute(code) {
             case .value(let v):
                 var size = winsize()
