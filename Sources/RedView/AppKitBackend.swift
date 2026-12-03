@@ -10,6 +10,8 @@ class RedBaseView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let backend, let face else { return }
+        // a face never paints outside itself (views no longer clip by default)
+        NSGraphicsContext.current?.cgContext.clip(to: bounds)
         backend.paint(face, in: bounds)
     }
 
@@ -770,6 +772,21 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             view.layoutSubtreeIfNeeded()
             guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
             view.cacheDisplay(in: view.bounds, to: rep)
+            // the view does not paint the window's own background; put it underneath
+            if let cg = rep.cgImage,
+                let ctx = CGContext(
+                    data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            {
+                let full = CGRect(x: 0, y: 0, width: cg.width, height: cg.height)
+                let bg = win.backgroundColor.usingColorSpace(.deviceRGB) ?? .white
+                ctx.setFillColor(bg.cgColor)
+                ctx.fill(full)
+                ctx.draw(cg, in: full)
+                if let out = ctx.makeImage() {
+                    return NSBitmapImageRep(cgImage: out).representation(using: .png, properties: [:])
+                }
+            }
             return rep.representation(using: .png, properties: [:])
         }
         return nil
