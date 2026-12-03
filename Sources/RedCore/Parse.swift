@@ -197,6 +197,7 @@ final class Parser {
             I.budget -= 1
             if I.budget <= 0 { throw .halt }
             var r = start
+            let lengthBefore = end
             guard let np = try matchRule(rules, &r, p) else {
                 if rejectFlag {
                     rejectFlag = false
@@ -209,7 +210,8 @@ final class Parser {
                 breakFlag = false
                 return np
             }
-            let stalled = np == p
+            // a pass that neither advanced nor changed the input (as `remove` does) ends the loop
+            let stalled = np == p && end == lengthBefore
             p = np
             if stalled && needProgress && max < 0 { break }
         }

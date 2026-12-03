@@ -22,3 +22,4 @@ modules/view/backends/platform.red
 modules/view/backends/macOS/rules.red
 modules/view/backends/macOS/styles.red
 modules/view/backends/test/gui.red
+modules/view/backends/test/styles.red

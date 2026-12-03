@@ -69,7 +69,9 @@ public final class Interpreter {
 
     /// Build configuration seen by preprocessor directives.
     var configCtx: Context?
-    public var guiEngine = "native"
+    public var guiEngine = "native" {
+        didSet { configCtx = nil }
+    }
     /// Included files that are deliberately left out (by file name).
     public var skippedIncludes: Set<String> = []
 
@@ -139,9 +141,25 @@ public final class Interpreter {
             case .litWord(let w): if let b = rebound(w, ctx) { buf.cells[i] = .litWord(b) }
             case .block(let s), .paren(let s), .path(let s), .setPath(let s), .getPath(let s), .litPath(let s), .hash(let s):
                 bind(s.buf, to: ctx)
+            case .map(let m):
+                // loaded code binds everything it contains, map literals included
+                if ctx.kind == .global { bindMap(m, to: ctx) }
             default: break
             }
             i += 1
+        }
+    }
+
+    private func bindMap(_ m: MapObject, to ctx: Context) {
+        for i in m.values.indices {
+            let v = m.values[i]
+            if let s = v.anyBlock {
+                bind(s.buf, to: ctx)
+            } else if case .map(let inner) = v {
+                bindMap(inner, to: ctx)
+            } else if let w = v.anyWord, w.ctx == nil, !(v.type == .refinement || v.type == .issue) {
+                m.values[i] = Value.wordLike(v.type, rebound(w, ctx) ?? w)
+            }
         }
     }
 

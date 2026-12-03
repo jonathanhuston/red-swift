@@ -7,6 +7,16 @@ import Testing
 /// the test process, because some of them recurse deeper than a test runner's stack allows.
 @Test(.enabled(if: FileManager.default.fileExists(atPath: redCheckout + "/tests/source/units/integer-test.red")))
 func conformanceDoesNotRegress() throws {
+    try checkBaseline("baseline.txt", directory: "tests/source/units")
+}
+
+/// Upstream's headless View tests, run on the test backend.
+@Test(.enabled(if: FileManager.default.fileExists(atPath: redCheckout + "/tests/source/view/vid-window-test.red")))
+func viewConformanceDoesNotRegress() throws {
+    try checkBaseline("baseline-view.txt", directory: "tests/source/view")
+}
+
+private func checkBaseline(_ baselineName: String, directory: String) throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
     let binary = root.appendingPathComponent(".build/debug/red")
@@ -14,14 +24,15 @@ func conformanceDoesNotRegress() throws {
         Issue.record("build the red executable first (swift build)")
         return
     }
-    let baseline = try String(contentsOf: root.appendingPathComponent("Tests/conformance/baseline.txt"), encoding: .utf8)
+    let baseline = try String(
+        contentsOf: root.appendingPathComponent("Tests/conformance/" + baselineName), encoding: .utf8)
     var floors: [String: Double] = [:]
     var files: [String] = []
     for line in baseline.split(separator: "\n") where !line.hasPrefix("#") {
         let parts = line.split(separator: " ")
         guard parts.count == 2, let floor = Double(parts[1]) else { continue }
         floors[String(parts[0])] = floor
-        files.append(redCheckout + "/tests/source/units/" + parts[0])
+        files.append(redCheckout + "/" + directory + "/" + parts[0])
     }
     let process = Process()
     process.executableURL = binary

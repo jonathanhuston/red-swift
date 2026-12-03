@@ -488,6 +488,45 @@ extension Interpreter {
             return .unset
         case .native, .action, .routine:
             throw badMake(type, spec)
+        case .image:
+            // make image! 40x40  |  make image! [40x40 255.0.0]  |  make image! [40x40 #{rgb...}]
+            var size: Value = spec
+            var fill: Value = .none
+            if case .block(let b) = spec, b.length >= 1 {
+                size = b.buf.cells[b.head]
+                if case .word(let w) = size { size = try get(w) }
+                if b.length >= 2 {
+                    fill = b.buf.cells[b.head + 1]
+                    if case .word(let w) = fill { fill = try get(w) }
+                }
+            }
+            guard case .pair(let w, let h) = size, w >= 0, h >= 0 else { throw badMake(type, spec) }
+            let img = ImageObject(width: Int(w), height: Int(h))
+            switch fill {
+            case .tuple(let t):
+                let a: UInt8 = t.count >= 4 ? 255 - t[3] : 255
+                var i = 0
+                while i < img.pixels.count {
+                    img.pixels[i] = t[0]
+                    img.pixels[i + 1] = t[1]
+                    img.pixels[i + 2] = t[2]
+                    img.pixels[i + 3] = a
+                    i += 4
+                }
+            case .binary(let bin):
+                let bytes = bin.buf.bytes
+                var p = bin.head
+                var i = 0
+                while i < img.pixels.count && p + 2 < bytes.count {
+                    img.pixels[i] = bytes[p]
+                    img.pixels[i + 1] = bytes[p + 1]
+                    img.pixels[i + 2] = bytes[p + 2]
+                    p += 3
+                    i += 4
+                }
+            default: break
+            }
+            return .image(img)
         case .event:
             // make event! [type: 'click face: f offset: 10x10 key: #"a" flags: [shift]]
             guard case .block(let b) = spec else { throw badMake(type, spec) }

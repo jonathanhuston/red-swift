@@ -58,3 +58,22 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 - Ruling: `system-test.red` stays at 4 of 5 — the failing assertion expects `file?` to be a `routine!`, and this interpreter has no routines — cost if wrong: none for real programs.
 - Ruling: boot-file directives are resolved on the loaded block, not on the text (the plan said text level for `#system`) — every vendored file lexes cleanly as Red, so block-level handling is simpler and equally safe — cost if wrong: a future upstream `#system` block that does not lex would surface as a boot problem.
 - Ruling: `#do keep [...]` in the vendored files is dropped (or replaced by `none` in value position), with the generated definitions supplied natively.
+
+## M3 — View on the test backend
+
+- Red's View module loads from upstream source: `view.red`, `backends/platform.red`, `VID.red`, `styles.red`, `rules.red`, `utils.red`, `RTD.red`, `request-color.red`, the macOS rules and the test backend's `gui.red`. One anchored patch (`#system [gui/init]` → `gui-init self`). `red --boot-report test` → 0 problems.
+- Routines become natives automatically: a `name: routine [spec] [body]` in a vendored file turns into a native that keeps upstream's spec and takes its body from `Interpreter.routines` (`PlatformNatives.swift`); unregistered ones raise "not implemented".
+- `event!` is a core datatype (`make event!`, field access, settable `type`); `handle!` values carry backend ids.
+- `ViewBackend` protocol with `TestBackend` (dummy handles, 2000x1000 screen, 1x1 text, no event loop), selected by `Config: [GUI-engine: 'test]` in a script header.
+- **Compiled-body mode:** upstream's View code is normally compiled, where a function's local word that holds a function is a plain value. The interpreter would call it (VID's `pre-load` broke on the word `return`). Function bodies defined in vendored files are therefore flagged, and inside them a local word holding a function is not invoked, except in blocks passed to `do`/`do-safe`, which upstream also interprets.
+- Upstream headless View tests (`tests/source/view`, 16 files): **269/279 = 96.4%**, 11 files at 100%; floors in `Tests/conformance/baseline-view.txt`.
+- Games on the test backend (`Tests/RedViewTests/GamesOnTestBackendTests.swift`): tictactoe's window builds (13 faces, 3x3 grid of 100x100 buttons) and a game played through `do-actor` ends in "Player O won!" with the winning squares red; Othello's window builds (64 squares), reactions drive status, counts and stones, a click flips stones, and the button row follows its reactor.
+- Tests: `swift test` → 26 passed.
+- M3 complete.
+
+### Rulings
+
+- Ruling: the Draw parser/validator moves from M3 to M5, next to the renderer — `draw-parse-test.red` stays at 71% until then — cost if wrong: an invalid Draw block is accepted silently for now.
+- Ruling: `base-self-test.red` is not in the M3 list (the plan has it in M6).
+- Ruling: compiled-body mode is decided per block by a flag set at load time on vendored function bodies (and their nested blocks), not by analysing which natives the compiler would inline — cost if wrong: a vendored function that passes a data block containing a local function call to something other than `do`/`do-safe` would not call it; none found so far.
+- Ruling: `Package.swift` targets macOS 15 — typed-throws function types need its runtime.
