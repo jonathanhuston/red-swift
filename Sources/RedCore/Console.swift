@@ -103,3 +103,18 @@ extension Interpreter {
         return "== " + text
     }
 }
+
+extension Interpreter {
+    /// Which global words are functions and datatypes right now, for the console's colouring.
+    public func wordClasses() -> WordClasses {
+        var classes = WordClasses.basic
+        for (i, sym) in global.syms.enumerated() where i < global.values.count {
+            switch global.values[i] {
+            case .function, .native, .op: classes.functions.insert(Symbols.name(sym).lowercased())
+            case .datatype, .typeset: classes.datatypes.insert(Symbols.name(sym).lowercased())
+            default: break
+            }
+        }
+        return classes
+    }
+}

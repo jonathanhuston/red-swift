@@ -37,8 +37,9 @@ the meantime.
 ## What it does
 
 - Runs `.red` scripts unmodified: `red script.red [args...]`.
-- Interactive console (REPL) with line editing, history and multi-line input.
-  Windows opened with `view/no-wait` stay live at the prompt.
+- Interactive console (REPL) with syntax colouring as you type, line editing,
+  history (with Ctrl-R search) and multi-line input. Windows opened with
+  `view/no-wait` stay live at the prompt.
 - GUI through Red's View engine on AppKit: VID layouts, the standard styles
   (window, base, button, text, field, area, lists, drop-downs, slider,
   progress, tab-panel, group-box, calendar, rich-text and more), events,
@@ -142,6 +143,13 @@ Other options:
 | `--events "click 170,210; wait 0.5"` | Send scripted mouse clicks to the window (coordinates in points). |
 | `--conform [--notes] file...` | Run Red quick-test files and report pass rates. |
 | `--boot-report` | List problems found while loading the embedded Red source. |
+
+The console colours what you type and the `== result` line: strings, numbers,
+set-words, comments and so on, and words by what they are bound to at that
+moment, so your own functions are coloured as functions once defined. It uses
+the terminal's own colour palette, so it follows your terminal theme. Set the
+`NO_COLOR` environment variable to turn colour off; there is none when input
+or output is not a terminal.
 
 Two complete programs that run unmodified:
 [tictactoe-red](https://github.com/jonathanhuston/tictactoe-red) and

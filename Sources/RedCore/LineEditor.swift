@@ -66,6 +66,7 @@ public nonisolated final class LineEditor {
         row = 0
         historyIndex = history.count
         draft = []
+        startOnFreshRow()
         refresh()
         while true {
             guard let key = nextKey() else { return .endOfInput }
@@ -377,6 +378,16 @@ public nonisolated final class LineEditor {
     }
 
     // MARK: Drawing
+
+    /// The line is drawn from the left margin, so output that ended without a newline (`prin`)
+    /// would be painted over. This writes a mark and then a row's width of blanks: at the
+    /// margin they stay on this row and the mark is erased by the first draw; anywhere else
+    /// they run on to the next row, the prompt starts there, and the mark stays to show the
+    /// missing newline (the same device zsh uses).
+    private func startOnFreshRow() {
+        let columns = Swift.max(io.columns(), 8)
+        io.write("\u{1B}[7m%\u{1B}[0m" + String(repeating: " ", count: columns - 1) + "\r")
+    }
 
     /// Redraws the prompt and the line and puts the cursor in place. Returns true when the text
     /// ends exactly at the right margin, which leaves the terminal on a fresh row.

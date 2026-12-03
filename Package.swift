@@ -21,10 +21,9 @@ let package = Package(
             ],
             linkerSettings: [.linkedLibrary("z")]),
         .target(name: "RedView", dependencies: ["RedCore"], swiftSettings: isolation),
-        .systemLibrary(name: "CEditLine"),
         .executableTarget(
             name: "red",
-            dependencies: ["RedCore", "RedView", "CEditLine"],
+            dependencies: ["RedCore", "RedView"],
             swiftSettings: isolation,
             linkerSettings: [.unsafeFlags(["-Xlinker", "-stack_size", "-Xlinker", "0x4000000"])]
         ),

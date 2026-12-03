@@ -325,3 +325,16 @@ private func ctrl(_ c: Character) -> String { String(UnicodeScalar(c.asciiValue!
     #expect(LineEditor.width("☕️") == 2)
     #expect(LineEditor.width("\u{200B}") == 0)
 }
+
+@Test func outputLeftWithoutANewlineIsNotOverwritten() {
+    // `prin "abc"` leaves the cursor mid-row: the prompt goes on the next row, and a mark shows why
+    let s = Session(columns: 20)
+    s.screen.feed("abc")
+    #expect(s.type("x\r") == .line("x"))
+    #expect(s.screen.lines == ["abc%", ">> x", ""])
+    // at the start of a row nothing extra appears
+    let t = Session(columns: 20)
+    t.screen.feed("abc\r\n")
+    #expect(t.type("x\r") == .line("x"))
+    #expect(t.screen.lines == ["abc", ">> x", ""])
+}

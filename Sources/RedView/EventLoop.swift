@@ -96,6 +96,8 @@ public enum EventLoop {
 public nonisolated final class LineMailbox: @unchecked Sendable {
     public enum Item: Sendable, Equatable {
         case line(String)
+        /// Ctrl-C at the prompt: drop what was typed so far.
+        case interrupted
         case endOfInput
     }
 

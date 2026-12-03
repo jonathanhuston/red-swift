@@ -714,6 +714,10 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
     /// Set when a halt (Ctrl-C) interrupted an event handler; the event loop then ends with it.
     var haltLoop = false
 
+    /// The console calls this once a Ctrl-C at its prompt has been dealt with, so the halt
+    /// does not linger and end the next event loop.
+    public func clearHalt() { haltLoop = false }
+
     @objc private func buttonAction(_ sender: NSButton) {
         guard let face = faces[sender.tag] else { return }
         let type = Face.type(face)

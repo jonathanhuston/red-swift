@@ -286,3 +286,18 @@ Asked for after the milestones: windows stayed light on a Mac in dark mode.
 - Ruling: on the system's dark background, default text and the default Draw pen are light, not Red's black — black on dark grey would be unreadable — costs: a script that relies on the default pen being exactly black on an uncoloured face draws light lines in dark mode; `--appearance light` gives upstream's look.
 - Ruling: `draw` onto an `image!` keeps the black default pen in every appearance — an image has no background to follow — costs nothing known.
 - Not checked: the title bar itself in a screenshot (screen capture is not permitted from this session); the content was checked from snapshots in both appearances.
+
+## Console syntax highlighting, 2026-12-03
+
+Asked for after publication: colour the console's input the way Red's VS Code extension colours a file.
+
+- `SyntaxHighlighter.swift` (RedCore): a tolerant tokeniser, separate from the real lexer because it must never fail on half-typed input and must run off the main thread. Categories follow the extension's TextMate grammar (`Red.tmLanguage.json`): comments (also `comment {...}` / `comment [...]`), strings and their relatives, files/URLs/emails, numbers of every shape, set-/get-/lit-words, refinements and path parts, datatypes, the script header, stray closing brackets and commas. Words are coloured by what they are bound to (`Interpreter.wordClasses()`, re-read after every evaluation), not from a fixed list.
+- `LineEditor.swift` (RedCore): replaces libedit, which cannot colour input. Cursor and word movement, kill/yank, transpose, history with Ctrl-R search, Ctrl-L, Ctrl-Z, redraw on every change with wrapping worked out per character (wide characters and emoji count two columns). Talks to the terminal only through `LineEditor.IO`, so tests drive it against a small terminal emulator.
+- `Terminal.swift` (red): raw mode only while a line is being typed, restored on every exit path (`atexit` and fatal signals); a running script gets the normal terminal.
+- Console: the `== result` line is coloured too; Ctrl-C at the prompt now drops a half-typed expression and stops a window handler that runs away while the prompt waits; a prompt after output with no final newline starts on its own row with a `%` mark. `CEditLine` is gone.
+- Tests: 13 highlighter tests, 19 editor tests (suite 76/76). Checked against the real binary through a pseudo-terminal: colours, continuation lines, history, `ask` in normal terminal mode, `NO_COLOR`, quit from a window handler, SIGTERM, Ctrl-Z and `fg` under zsh, a 50-character line at 30 columns.
+- Ruling: the terminal's eight basic colours and "faint" for comments, not VS Code's palette — the terminal's background is unknown, and the bright colours are greys in some themes — costs: shades differ from VS Code; faint text is terminal-dependent.
+- Ruling: the parse keywords the VS Code grammar colours everywhere (`thru`, `some`, `end`, ...) are not coloured — outside a parse rule they are ordinary words — costs: parse rules look plainer than in VS Code.
+- Ruling: operators bound to an `op!` (`+`, `=`) take the function colour, since colouring follows the binding.
+- Ruling: history is still kept per typed line and only for the session, as it was with libedit; Tab inserts four spaces (no completion).
+- Not done: bracket matching, completion, a history file; output printed by a window handler while a line is being typed still lands in the middle of that line (as before).

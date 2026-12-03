@@ -1,32 +1,45 @@
-import CEditLine
 import Foundation
 import RedCore
 import RedView
 
-/// The interactive console. A reader thread owns the terminal (line editing and history through
-/// libedit) and hands each line to the main thread, which keeps the AppKit event loop turning
-/// while it waits, so windows opened with `view/no-wait` stay responsive at the prompt.
+/// The interactive console. A terminal thread owns the keyboard (line editing, history and
+/// syntax colouring, through `LineEditor`) and hands each line to the main thread, which keeps
+/// the AppKit event loop turning while it waits, so windows opened with `view/no-wait` stay
+/// responsive at the prompt.
 final class REPL {
     let I: Interpreter
     private let mailbox = LineMailbox()
     private let ready = DispatchSemaphore(value: 0)
-    /// The prompt the reader should show next (">> " or a continuation prompt).
-    private let promptBox = PromptBox()
+    private let shared = Shared()
 
     init(_ I: Interpreter) { self.I = I }
 
-    private nonisolated final class PromptBox: @unchecked Sendable {
+    /// What the terminal thread needs from the main thread for the next line.
+    private nonisolated final class Shared: @unchecked Sendable {
         private let lock = NSLock()
-        private var text = ">> "
-        func set(_ s: String) {
+        private var prompt = ">> "
+        private var context = ""
+        private var words = WordClasses.basic
+
+        func set(prompt: String, context: String) {
             lock.lock()
-            text = s
+            self.prompt = prompt
+            self.context = context
             lock.unlock()
         }
-        func get() -> String {
+
+        func set(words: WordClasses) {
+            lock.lock()
+            self.words = words
+            lock.unlock()
+        }
+
+        /// The prompt to show, the lines already typed for this expression, and the words
+        /// known to be functions or datatypes.
+        func get() -> (prompt: String, context: String, words: WordClasses) {
             lock.lock()
             defer { lock.unlock() }
-            return text
+            return (prompt, context, words)
         }
     }
 
@@ -37,26 +50,47 @@ final class REPL {
         print("Type HELP for starting information.\n")
         let mailbox = self.mailbox
         let ready = self.ready
-        let promptBox = self.promptBox
+        let shared = self.shared
+        let colours = Terminal.colours
+        shared.set(words: I.wordClasses())
         Thread.detachNewThread {
+            let editor = Terminal.interactive ? LineEditor(io: Terminal.io()) : nil
             while true {
                 ready.wait()
-                guard let raw = readline(promptBox.get()) else {
-                    mailbox.put(.endOfInput)
-                    EventLoop.wake()
-                    return
+                let next = shared.get()
+                var item = LineMailbox.Item.endOfInput
+                if let editor {
+                    // the terminal is in raw mode only while a line is being typed: a running
+                    // script gets the usual terminal, with Ctrl-C as a signal
+                    Terminal.enterRaw()
+                    let paint: ((String) -> String)? =
+                        colours ? { SyntaxHighlighter.paint($0, after: next.context, words: next.words) } : nil
+                    switch editor.readLine(prompt: next.prompt, paint: paint) {
+                    case .line(let line): item = .line(line)
+                    case .interrupted:
+                        // also stops a window's event handler that is running away at the prompt
+                        Interpreter.haltRequested = true
+                        item = .interrupted
+                    case .endOfInput: item = .endOfInput
+                    }
+                    Terminal.leaveRaw()
+                } else {
+                    // input from a pipe or file, or output to one: plain lines
+                    if isatty(STDIN_FILENO) == 1 {
+                        print(next.prompt, terminator: "")
+                        fflush(stdout)
+                    }
+                    if let line = Swift.readLine(strippingNewline: true) { item = .line(line) }
                 }
-                let line = String(cString: raw)
-                if !line.trimmingCharacters(in: .whitespaces).isEmpty { add_history(raw) }
-                free(raw)
-                mailbox.put(.line(line))
+                mailbox.put(item)
                 EventLoop.wake()
+                if item == .endOfInput { return }
             }
         }
 
         var pending = ""
         while true {
-            promptBox.set(pending.isEmpty ? ">> " : continuationPrompt(pending))
+            shared.set(prompt: pending.isEmpty ? ">> " : continuationPrompt(pending), context: pending)
             ready.signal()
             var item: LineMailbox.Item?
             while item == nil {
@@ -64,7 +98,16 @@ final class REPL {
                 _ = EventLoop.run(noWait: false, stopOnWake: true)
                 item = mailbox.take()
             }
-            guard case .line(let line) = item! else {
+            let line: String
+            switch item! {
+            case .line(let text): line = text
+            case .interrupted:
+                // Ctrl-C at the prompt: forget the unfinished expression
+                pending = ""
+                Interpreter.haltRequested = false
+                ViewBoot.appKit?.clearHalt()
+                continue
+            case .endOfInput:
                 print("")
                 return
             }
@@ -74,11 +117,14 @@ final class REPL {
             pending = ""
             if code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
             Interpreter.haltRequested = false
-            switch I.execute(code) {
+            let outcome = I.execute(code)
+            // what was just defined colours the next line
+            shared.set(words: I.wordClasses())
+            switch outcome {
             case .value(let v):
-                var size = winsize()
-                let columns = ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 && size.ws_col > 0 ? Int(size.ws_col) : 80
-                if let text = I.resultLine(v, width: columns) { print(text) }
+                if let text = I.resultLine(v, width: Terminal.columns) {
+                    print(colours ? "== " + SyntaxHighlighter.paint(String(text.dropFirst(3)), words: shared.get().words) : text)
+                }
             case .failed(let text):
                 print(text)
             case .quit(let status):
