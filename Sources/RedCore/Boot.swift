@@ -33,6 +33,7 @@ extension Interpreter {
         bootFile("environment/reactivity.red")
         bootFile("environment/networking.red")
         bootFile("environment/console/help.red")
+        bootFile("environment/tools.red")
         bootFile("environment/codecs/JSON.red")
         bootFile("environment/codecs/CSV.red")
         bootSource("codecs/images", Natives.imageCodecSource)

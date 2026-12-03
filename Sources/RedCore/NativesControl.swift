@@ -101,24 +101,41 @@ extension Interpreter {
         case .path(let p), .setPath(let p), .litPath(let p), .getPath(let p):
             try setPath(p, value)
         case .block(let words):
+            // everything is checked before anything is assigned
+            var source = value
+            if !only, case .map(let m) = value {
+                let flat = BlockBuffer()
+                for i in 0..<m.keys.count {
+                    flat.cells.append(m.keys[i])
+                    flat.cells.append(m.values[i])
+                }
+                source = .block(Series(flat))
+            }
             let cells = words.buf.cells
+            var plan: [(Value, Value)] = []
             var k = 0
             var i = words.head
             while i < cells.count {
-                var v = value
-                if !only, case .block(let vs) = value {
+                var v = source
+                if !only, case .block(let vs) = source {
                     let idx = vs.head + k
                     v = idx < vs.buf.cells.count ? vs.buf.cells[idx] : .none
                 }
-                if let w = cells[i].anyWord {
-                    if !(some && v.isNone) { try set(w, v) }
-                } else if let p = cells[i].anyPath {
-                    if !(some && v.isNone) { try setPath(p, v) }
-                }
+                guard cells[i].anyWord != nil || cells[i].anyPath != nil else { throw error("script", "invalid-arg", cells[i]) }
+                if case .unset = v, !any { throw error("script", "need-value", cells[i]) }
+                if !(some && v.isNone) { plan.append((cells[i], v)) }
                 k += 1
                 i += 1
             }
+            for (cell, v) in plan {
+                if let w = cell.anyWord {
+                    try set(w, v)
+                } else if let p = cell.anyPath {
+                    try setPath(p, v)
+                }
+            }
         case .object(let c):
+            var plan: [(Int, Value)] = []
             for i in 0..<c.count {
                 var v = value
                 switch value {
@@ -133,6 +150,10 @@ extension Interpreter {
                 default: break
                 }
                 if some && v.isNone { continue }
+                if case .unset = v, !any { throw error("script", "need-value", .word(Word(c.syms[i]))) }
+                plan.append((i, v))
+            }
+            for (i, v) in plan {
                 try setObjectField(c, i, v, word: Word(c.syms[i], ctx: c, index: Int32(i)))
             }
         default:
@@ -477,6 +498,34 @@ extension Natives {
         I.def("try", "block all keep") { (I: Interpreter, b: Int) throws(Signal) -> Value in try I.nativeTry(b) }
         I.def("do", "value expand args arg next position trace callback") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             let v = I.stack[b]
+            if I.on(b, 6), case .function = I.stack[b + 7] {
+                // do/trace: evaluate with the callback told of every step
+                let savedTracer = I.tracer, savedOn = I.traceOn, savedTracing = I.tracing, savedDepth = I.traceDepth
+                I.tracer = I.stack[b + 7]
+                I.traceOn = true
+                I.tracing = false
+                I.traceDepth = 0
+                defer {
+                    I.tracer = savedTracer
+                    I.traceOn = savedOn
+                    I.tracing = savedTracing
+                    I.traceDepth = savedDepth
+                }
+                try I.trace(Interpreter.evInit, -1)
+                var result = v
+                switch v {
+                case .block(let s), .paren(let s):
+                    let savedForce = I.forceInterpreted
+                    I.forceInterpreted = true
+                    defer { I.forceInterpreted = savedForce }
+                    result = try I.evalBlock(s.buf, s.index)
+                case .string(let s):
+                    result = try I.evalBlock(try I.load(s.string), 0)
+                default: break
+                }
+                try I.trace(Interpreter.evEnd, -1)
+                return result
+            }
             switch v {
             case .block(let s), .paren(let s):
                 if I.on(b, 4) {
@@ -509,7 +558,14 @@ extension Natives {
             }
         }
         I.def("reduce", "value into out") { (I: Interpreter, b: Int) throws(Signal) -> Value in
-            guard case .block(let s) = I.stack[b] else { return I.stack[b] }
+            guard case .block(let s) = I.stack[b] else {
+                // a single value: itself, or inserted into the /into target
+                if I.on(b, 1), let target = I.stack[b + 2].anyBlock {
+                    try SeriesOps.insert(I, target.buf, at: target.head, [I.stack[b]])
+                    return Value.list(I.stack[b + 2].type, Series(target.buf, target.head + 1))
+                }
+                return I.stack[b]
+            }
             let out = try I.reduceBlock(s)
             if I.on(b, 1), let target = I.stack[b + 2].anyBlock {
                 try SeriesOps.insert(I, target.buf, at: target.head, out.cells)
@@ -696,9 +752,8 @@ extension Natives {
                 pathIndex = i
             }
             if case .op(let o) = fn { fn = o.target }
-            var pc = args.index
-            let result = try I.invoke(fn, name: name, args.buf, &pc, path: path, pathIndex: pathIndex)
-            return result
+            return try I.applyDialect(
+                fn, name: name, args, path: path, pathIndex: pathIndex, all: I.on(b, 2), safer: I.on(b, 3))
         }
     }
 

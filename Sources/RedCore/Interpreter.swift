@@ -49,6 +49,18 @@ public final class Interpreter {
     public var scriptArgs: [String] = []
 
     // Extension points for datatypes that live outside RedCore (events, faces, images).
+    /// `do/trace`: the callback, whether blocks are traced at all, and whether the block now being
+    /// evaluated reports events (vendored code does not).
+    var tracer: Value?
+    var traceOn = false
+    var tracing = false
+    var traceCode: Value = .none
+    var traceOrigin = 0
+    var traceDepth = 0
+    var tracePushed = 0
+    var traceCalls = 0
+    var traceReported: Context?
+    var traceThrowReported = false
     public var pathGetHook: ((Interpreter, Value, Value) throws(Signal) -> Value?)?
     public var pathSetHook: ((Interpreter, Value, Value, Value) throws(Signal) -> Bool)?
     public var mathHook: ((Interpreter, MathOp, Value, Value) throws(Signal) -> Value?)?
@@ -219,6 +231,7 @@ public final class Interpreter {
 
     @discardableResult
     public func evalBlock(_ buf: BlockBuffer, _ from: Int = 0) throws(Signal) -> Value {
+        if traceOn { return try tracedBlock(buf, from, code: .block(Series(buf, from))) }
         var pc = from
         var result = Value.unset
         let savedBuf = nearBuf
@@ -243,9 +256,19 @@ public final class Interpreter {
     public func evalExpr(_ buf: BlockBuffer, _ pc: inout Int) throws(Signal) -> Value {
         var left = try evalPrimary(buf, &pc)
         while pc < buf.cells.count, case .word(let w) = buf.cells[pc], let op = opValue(w) {
+            if tracing {
+                try trace(Interpreter.evFetch, pc, value: .word(w))
+                try trace(Interpreter.evOpen, pc + 1, value: .word(w))
+            }
             pc += 1
             if pc >= buf.cells.count { throw error("script", "no-op-arg", .word(w)) }
             let right = try opRightOperand(op, buf, &pc)
+            if tracing {
+                try trace(Interpreter.evCall, pc, value: .op(op), ref: .word(w))
+                left = try callOp(op, left, right)
+                try trace(Interpreter.evReturn, pc, value: left, ref: .word(w))
+                continue
+            }
             left = try callOp(op, left, right)
         }
         return left
@@ -279,6 +302,7 @@ public final class Interpreter {
     }
 
     private func evalPrimary(_ buf: BlockBuffer, _ pc: inout Int) throws(Signal) -> Value {
+        if tracing { return try tracedPrimary(buf, &pc) }
         let v = buf.cells[pc]
         pc += 1
         switch v {
@@ -451,6 +475,10 @@ public final class Interpreter {
         default: throw error("script", "invalid-arg", fv)
         }
         if !spec.typesResolved { resolveTypes(spec) }
+        if tracing {
+            traceCalls += 1
+            try trace(Interpreter.evOpen, pc, value: path != nil ? .path(Series(path!)) : .word(Word(name)))
+        }
         depth += 1
         if depth > maxDepth {
             depth -= 1
@@ -503,7 +531,182 @@ public final class Interpreter {
                 k += 1
             }
         }
+        if tracing {
+            let ref: Value = path != nil ? .path(Series(path!)) : .word(Word(name))
+            try trace(Interpreter.evCall, pc, value: fv, ref: ref)
+            // only interpreted functions report their body (vendored ones are compiled upstream)
+            var interpreted = false
+            if case .function(let f) = fv, !f.body.buf.compiled { interpreted = true }
+            if interpreted { try trace(Interpreter.evProlog, -1, value: fv, ref: ref) }
+            let result = try run(fv, base)
+            if interpreted { try trace(Interpreter.evEpilog, -1, value: fv, ref: ref) }
+            traceThrowReported = false  // whatever was thrown inside has been caught by now
+            try trace(Interpreter.evReturn, pc, value: result, ref: ref)
+            return result
+        }
         return try run(fv, base)
+    }
+
+    // MARK: Tracing (do/trace)
+
+    static let evInit = Symbols.intern("init"), evEnd = Symbols.intern("end")
+    static let evEnter = Symbols.intern("enter"), evExit = Symbols.intern("exit")
+    static let evFetch = Symbols.intern("fetch"), evPush = Symbols.intern("push")
+    static let evOpen = Symbols.intern("open"), evCall = Symbols.intern("call"), evReturn = Symbols.intern("return")
+    static let evProlog = Symbols.intern("prolog"), evEpilog = Symbols.intern("epilog")
+    static let evSet = Symbols.intern("set"), evExpr = Symbols.intern("expr")
+    static let evError = Symbols.intern("error"), evThrow = Symbols.intern("throw")
+
+    /// Calls the `do/trace` callback with one event. Offsets are relative to the head of the traced block.
+    func trace(_ event: Sym, _ offset: Int, value: Value = .none, ref: Value = .none) throws(Signal) {
+        guard let tracer else { return }
+        let savedOn = traceOn, savedTracing = tracing
+        // the callback may raise and catch errors of its own: what is in flight here must survive it
+        let savedError = errorValue, savedThrown = thrownValue, savedName = thrownName, savedReturn = returnValue
+        traceOn = false
+        tracing = false
+        defer {
+            traceOn = savedOn
+            tracing = savedTracing
+            errorValue = savedError
+            thrownValue = savedThrown
+            thrownName = savedName
+            returnValue = savedReturn
+        }
+        let at = offset < 0 ? offset : offset - traceOrigin
+        let frame = Value.pair(Int32(traceDepth), Int32(traceDepth + tracePushed))
+        _ = try apply(tracer, [.word(Word(event)), offset < 0 ? .none : traceCode, .integer(Int32(at)), value, ref, frame])
+    }
+
+    /// `evalBlock` with events. Vendored (upstream-compiled) code emits none, but what it hands
+    /// back to the interpreter does.
+    func tracedBlock(_ buf: BlockBuffer, _ from: Int, code: Value) throws(Signal) -> Value {
+        var pc = from
+        var result = Value.unset
+        let savedBuf = nearBuf
+        let savedPos = nearPos
+        let savedMode = compiledMode
+        let savedTracing = tracing
+        let savedCode = traceCode, savedOrigin = traceOrigin, savedPushed = tracePushed
+        compiledMode = buf.compiled && !forceInterpreted
+        tracing = !compiledMode
+        defer {
+            compiledMode = savedMode
+            tracing = savedTracing
+            traceCode = savedCode
+            traceOrigin = savedOrigin
+            tracePushed = savedPushed
+        }
+        if !tracing {
+            while pc < buf.cells.count {
+                nearBuf = buf
+                nearPos = pc
+                result = try evalExpr(buf, &pc)
+            }
+            nearBuf = savedBuf
+            nearPos = savedPos
+            return result
+        }
+        traceCode = code
+        traceOrigin = from
+        tracePushed = 0
+        traceDepth += 1
+        defer { traceDepth -= 1 }
+        try trace(Interpreter.evEnter, from)
+        do {
+            while pc < buf.cells.count {
+                nearBuf = buf
+                nearPos = pc
+                tracePushed = 0
+                result = try evalExpr(buf, &pc)
+                tracePushed = 1
+                try trace(Interpreter.evExpr, pc, value: result)
+            }
+        } catch {
+            // an error or a throw is reported once, by the innermost traced block it leaves
+            let signal = error
+            switch signal {
+            case .error:
+                if case .error(let e) = errorValue, traceReported !== e {
+                    traceReported = e
+                    try trace(Interpreter.evError, pc, value: errorValue)
+                }
+            case .thrown:
+                if !traceThrowReported {
+                    traceThrowReported = true
+                    try trace(Interpreter.evThrow, pc, value: thrownValue)
+                }
+            default: break
+            }
+            throw signal
+        }
+        nearBuf = savedBuf
+        nearPos = savedPos
+        try trace(Interpreter.evExit, pc, value: result)
+        return result
+    }
+
+    private func tracedPrimary(_ buf: BlockBuffer, _ pc: inout Int) throws(Signal) -> Value {
+        let at = pc
+        let v = buf.cells[pc]
+        try trace(Interpreter.evFetch, at, value: v)
+        pc += 1
+        func pushed(_ value: Value) throws(Signal) -> Value {
+            tracePushed += 1
+            try trace(Interpreter.evPush, at, value: value)
+            return value
+        }
+        switch v {
+        case .word(let w):
+            let val = try get(w)
+            switch val {
+            case .function, .native:
+                return try invoke(val, name: w.sym, buf, &pc, path: nil, pathIndex: 0)
+            case .unset:
+                throw error("script", "no-value", .word(w))
+            case .op:
+                throw error("script", "no-op-arg", .word(w))
+            default:
+                return try pushed(val)
+            }
+        case .setWord(let w):
+            _ = try pushed(v)
+            if pc >= buf.cells.count { throw error("script", "need-value", v) }
+            let val = try evalExpr(buf, &pc)
+            if case .unset = val { throw error("script", "need-value", v) }
+            try set(w, val)
+            try trace(Interpreter.evSet, pc, value: val, ref: v)
+            return val
+        case .getWord(let w):
+            return try pushed(try get(w))
+        case .litWord(let w):
+            return try pushed(.word(w))
+        case .paren(let s):
+            // the paren's own exit event carries its value
+            let val = try tracedBlock(s.buf, s.index, code: v)
+            tracePushed += 1
+            return val
+        case .path(let s), .getPath(let s):
+            let calls = traceCalls
+            var getOnly = false
+            if case .getPath = v { getOnly = true }
+            let val = try evalPath(s, buf, &pc, getOnly: getOnly)
+            // a path that called a function has reported its own call and return
+            return traceCalls == calls ? try pushed(val) : val
+        case .setPath(let s):
+            _ = try pushed(v)
+            if pc >= buf.cells.count { throw error("script", "need-value", v) }
+            let val = try evalExpr(buf, &pc)
+            try setPath(s, val)
+            try trace(Interpreter.evSet, pc, value: val, ref: v)
+            return val
+        case .litPath(let s):
+            return try pushed(.path(s))
+        case .function, .native:
+            return try invoke(v, name: Interpreter.anonSym, buf, &pc, path: nil, pathIndex: 0)
+        default:
+            return try pushed(v)
+        }
     }
 
     /// Runs a function or native whose frame is already filled in.
@@ -568,6 +771,124 @@ public final class Interpreter {
             stack[base + a.slot] = args[i]
         }
         return try run(target, base)
+    }
+
+    /// The `apply` native. The block is evaluated one expression per argument:
+    /// - plain: the mandatory arguments, then `/ref flag args...` groups in any order;
+    /// - a path (`'f/a/:b`): after the mandatory arguments, `/a`'s arguments, then a flag and the arguments for `:b`;
+    /// - /all: every slot of the spec in order (flags included), completed with false/none;
+    /// - /safer: a refinement argument is one value, and is not evaluated when the refinement is off.
+    func applyDialect(
+        _ fv: Value, name: Sym, _ args: Series, path: BlockBuffer?, pathIndex: Int, all: Bool, safer: Bool
+    ) throws(Signal) -> Value {
+        guard let spec = callSpec(of: fv) else { throw error("script", "invalid-arg", fv) }
+        if !spec.typesResolved { resolveTypes(spec) }
+        depth += 1
+        if depth > maxDepth {
+            depth -= 1
+            throw error("internal", "stack-overflow")
+        }
+        let base = pushFrame(spec)
+        callNames.append(name)
+        defer {
+            popFrame(base)
+            callNames.removeLast()
+            depth -= 1
+        }
+        let buf = args.buf
+        var pc = args.index
+        func check(_ a: ArgDesc, _ v: Value) throws(Signal) {
+            if a.mask != ~0 && a.mask & (1 << UInt64(v.type.rawValue)) == 0 {
+                throw error("script", "expect-arg", .word(Word(name)), .datatype(v.type), .word(Word(a.sym)))
+            }
+        }
+        func next() throws(Signal) -> Value? {
+            guard pc < buf.cells.count else { return nil }
+            return try evalExpr(buf, &pc)
+        }
+        /// One refinement argument: skipped unevaluated under /safer when the refinement is off.
+        func refArg(_ a: ArgDesc, on: Bool) throws(Signal) {
+            guard pc < buf.cells.count else { return }
+            if safer {
+                let cell = buf.cells[pc]
+                pc += 1
+                if !on { return }
+                var v = cell
+                switch cell {
+                case .word(let w):
+                    v = try get(w)
+                    switch v {
+                    case .function, .native: v = try apply(v, [], name: w.sym)
+                    default: break
+                    }
+                case .getWord(let w): v = try get(w)
+                case .paren(let s): v = try evalBlock(s.buf, s.index)
+                case .litWord(let w): v = .word(w)
+                default: break
+                }
+                try check(a, v)
+                stack[base + a.slot] = v
+                return
+            }
+            let v = try evalExpr(buf, &pc)
+            if on {
+                try check(a, v)
+                stack[base + a.slot] = v
+            }
+        }
+        // the mandatory arguments; missing ones stay none
+        var given = 0
+        for a in spec.args {
+            if !all, pc < buf.cells.count, case .refinement = buf.cells[pc] { break }
+            guard let v = try next() else { break }
+            try check(a, v)
+            stack[base + a.slot] = v
+            given += 1
+        }
+        if given < spec.args.count {
+            for a in spec.args[given...] { try check(a, .none) }
+        }
+        if all {
+            for r in spec.refs {
+                guard let flag = try next() else { break }
+                let on = flag.isTruthy
+                if on { stack[base + r.slot] = .logic(true) }
+                for a in r.args { try refArg(a, on: on) }
+            }
+        } else if let path {
+            var k = pathIndex
+            while k < path.cells.count {
+                let item = path.cells[k]
+                var on = true
+                let refSym: Sym
+                switch item {
+                case .word(let w): refSym = w.sym
+                case .getWord(let w):
+                    // a dynamic refinement takes its flag from the block
+                    refSym = w.sym
+                    on = (try next() ?? .logic(false)).isTruthy
+                default: throw error("script", "no-refine", .word(Word(name)), item)
+                }
+                guard let r = spec.ref(refSym) else { throw error("script", "no-refine", .word(Word(name)), .word(Word(refSym))) }
+                if on { stack[base + r.slot] = .logic(true) }
+                for a in r.args { try refArg(a, on: on) }
+                k += 1
+            }
+        } else {
+            while pc < buf.cells.count {
+                guard case .refinement(let w) = buf.cells[pc] else {
+                    // extra values are ignored unless the function has refinements they could be meant for
+                    if spec.refs.isEmpty { break }
+                    throw error("script", "invalid-arg", buf.cells[pc])
+                }
+                pc += 1
+                guard let r = spec.ref(w.sym) else { throw error("script", "no-refine", .word(Word(name)), .word(w)) }
+                let on = (try next() ?? .logic(false)).isTruthy
+                if on { stack[base + r.slot] = .logic(true) }
+                for a in r.args { try refArg(a, on: on) }
+            }
+        }
+        return try run(fv, base)
     }
 
     @inline(__always)

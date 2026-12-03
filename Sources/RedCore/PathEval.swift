@@ -7,21 +7,37 @@ extension Interpreter {
         var v = try get(w)
         if case .unset = v { throw error("script", "no-value", .word(w)) }
         var name = w.sym
+        // do/trace: a path that is walked (not a plain function call) reports its own steps
+        var entered = false
+        if tracing {
+            switch v {
+            case .function, .native: break
+            default:
+                entered = true
+                try pathEvent(p, Interpreter.evEnter, i, .none)
+                try pathEvent(p, Interpreter.evFetch, i, cells[i])
+                try pathEvent(p, Interpreter.evPush, i, v)
+            }
+        }
         i += 1
         while i < cells.count {
             switch v {
             case .function, .native:
                 if getOnly { throw error("script", "invalid-path-get", .path(p)) }
+                if entered { try pathEvent(p, Interpreter.evExit, i, v) }
                 return try invoke(v, name: name, buf, &pc, path: p.buf, pathIndex: i)
             default:
                 break
             }
+            if entered { try pathEvent(p, Interpreter.evFetch, i, cells[i]) }
             let sel = try selector(cells[i])
             if case .unset = sel { throw error("script", "invalid-path", .path(p), cells[i]) }
+            if entered { try pathEvent(p, Interpreter.evPush, i, sel) }
             v = try pathGet(v, sel, path: p)
             if case .word(let sw) = cells[i] { name = sw.sym }
             i += 1
         }
+        if entered { try pathEvent(p, Interpreter.evExit, i, v) }
         if !getOnly {
             switch v {
             case .function, .native:
@@ -31,6 +47,18 @@ extension Interpreter {
             }
         }
         return v
+    }
+
+    /// One trace event whose code is the path itself.
+    private func pathEvent(_ p: Series, _ event: Sym, _ at: Int, _ value: Value) throws(Signal) {
+        let savedCode = traceCode, savedOrigin = traceOrigin
+        traceCode = .path(p)
+        traceOrigin = p.head
+        defer {
+            traceCode = savedCode
+            traceOrigin = savedOrigin
+        }
+        try trace(event, at, value: value)
     }
 
     /// A path element as a selector: get-words are fetched, parens evaluated, the rest used as is.

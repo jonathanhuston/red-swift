@@ -682,8 +682,18 @@ struct MoldState {
             raw(s)
         case .block(let s), .paren(let s), .hash(let s), .vector(let s):
             formBlock(s)
-        case .path, .setPath, .getPath, .litPath:
-            mold(v, indent: 0)
+        case .path(let s), .setPath(let s), .getPath(let s), .litPath(let s):
+            // as upstream: each element is formed, with the path's own decoration around them
+            if case .getPath = v { put(":") }
+            if case .litPath = v { put("'") }
+            var i = s.head
+            while i < s.buf.cells.count {
+                if full { break }
+                form(s.buf.cells[i])
+                i += 1
+                if i < s.buf.cells.count { put("/") }
+            }
+            if case .setPath = v { put(":") }
         case .word(let w), .setWord(let w), .getWord(let w), .litWord(let w), .refinement(let w), .issue(let w):
             put(w.name)
         case .map(let m):

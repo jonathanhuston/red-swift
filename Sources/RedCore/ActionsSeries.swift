@@ -220,60 +220,6 @@ extension Interpreter {
         return nil
     }
 
-    // MARK: Sorting
-
-    func sortValues(
-        _ items: inout [Value], caseSensitive: Bool, reverse: Bool, comparator: Value?, skip: Int, all: Bool
-    ) throws(Signal) {
-        // records of `skip` elements are sorted as units, keyed on their first element
-        var records: [[Value]] = []
-        var i = 0
-        while i < items.count {
-            records.append(Array(items[i..<Swift.min(i + skip, items.count)]))
-            i += skip
-        }
-        var failure: Signal?
-        var keyOffset = 0
-        var fn: Value?
-        if let comparator {
-            switch comparator {
-            case .integer(let n): keyOffset = Swift.max(0, Int(n) - 1)
-            case .function, .native: fn = comparator
-            default: break
-            }
-        }
-        // a nested function (not a closure) so the do/catch keeps the typed error
-        func userOrder(_ fn: Value, _ x: Value, _ y: Value) -> Bool {
-            do {
-                let r = try apply(fn, [x, y])
-                var before: Bool
-                switch r {
-                case .logic(let l): before = l
-                case .integer(let n): before = n > 0
-                case .float(let f): before = f > 0
-                default: before = r.isTruthy
-                }
-                return reverse ? !before && !Compare.strictEqual(x, y) : before
-            } catch {
-                failure = error
-                return false
-            }
-        }
-        records.sort { a, b in
-            if failure != nil { return false }
-            if let fn {
-                let x: Value = (all && skip > 1) ? .block(a) : a[0]
-                let y: Value = (all && skip > 1) ? .block(b) : b[0]
-                return userOrder(fn, x, y)
-            }
-            let x = keyOffset < a.count ? a[keyOffset] : .none
-            let y = keyOffset < b.count ? b[keyOffset] : .none
-            let c = Compare.sortOrder(x, y, caseSensitive: caseSensitive)
-            return reverse ? c > 0 : c < 0
-        }
-        if let failure { throw failure }
-        items = records.flatMap { $0 }
-    }
 }
 
 extension Natives {
@@ -763,20 +709,109 @@ extension Natives {
             return I.stack[b]
         }
         I.def("sort", "series case skip size compare comparator part length all reverse stable") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            // follows upstream's block.reds / string.reds sort and runtime/sort.reds
             let v = I.stack[b]
             let s = try I.needSeries(v)
-            var n = s.length
-            if I.on(b, 6) { n = Swift.max(0, Swift.min(n, try I.partCount(s, I.stack[b + 7]))) }
-            let lo = s.index
-            let hi = lo + n
-            var skip = 1
-            if I.on(b, 2), let k = Numeric.int32(I.stack[b + 3]) { skip = Swift.max(1, Int(k)) }
-            let comparator: Value? = I.on(b, 4) ? I.stack[b + 5] : nil
-            var items: [Value] = []
-            items.reserveCapacity(n)
-            for i in lo..<hi { items.append(s.element(i)) }
-            try I.sortValues(
-                &items, caseSensitive: I.on(b, 1), reverse: I.on(b, 9), comparator: comparator, skip: skip, all: I.on(b, 8))
+            var lo = s.index
+            var n = Swift.max(0, s.count - lo)
+            if n <= 0 { return v }
+            if I.on(b, 6) {
+                let part = try I.partCount(s, I.stack[b + 7])
+                if part < n {
+                    n = part
+                    if part < 0 {
+                        // a negative part sorts what is before the position
+                        let back = Swift.min(-part, lo)
+                        lo -= back
+                        n = back
+                    }
+                }
+            }
+            if n == 0 { return v }
+            let caseSensitive = I.on(b, 1), all = I.on(b, 8), reverse = I.on(b, 9)
+            var step = 1
+            if I.on(b, 2) {
+                guard let k = Numeric.int32(I.stack[b + 3]), k > 0, n % Int(k) == 0, Int(k) <= n else {
+                    throw I.error("script", "invalid-refine-arg", .refinement(Word("skip")), I.stack[b + 3])
+                }
+                step = Int(k)
+            } else if all {
+                throw I.error("script", "bad-refines")
+            }
+            var keyOffset = 0
+            var fn: Value?
+            if I.on(b, 4) {
+                let comparator = I.stack[b + 5]
+                switch comparator {
+                case .function, .native: fn = comparator
+                case .integer(let k):
+                    if all || !I.on(b, 2) { throw I.error("script", "bad-refines") }
+                    guard k >= 1, Int(k) <= step else { throw I.error("script", "out-of-range", comparator) }
+                    keyOffset = Int(k) - 1
+                default:
+                    throw I.error("script", "invalid-refine-arg", .refinement(Word("compare")), comparator)
+                }
+            }
+            var records: [[Value]] = []
+            records.reserveCapacity(n / step)
+            var i = lo
+            while i < lo + n {
+                var rec: [Value] = []
+                for k in 0..<step { rec.append(s.element(i + k)) }
+                records.append(rec)
+                i += step
+            }
+            /// What a comparator function is handed for one record.
+            @MainActor func argument(_ rec: [Value]) -> Value {
+                if !(all && I.on(b, 2)) { return rec[0] }
+                switch s {
+                case .block(let t, let series):
+                    let buf = BlockBuffer(ContiguousArray(rec))
+                    buf.elementType = series.buf.elementType
+                    buf.elementBits = series.buf.elementBits
+                    return Value.list(t, Series(buf))
+                case .text(let t, _):
+                    var chars = ContiguousArray<UInt32>()
+                    for c in rec { if case .char(let ch) = c { chars.append(ch) } }
+                    return Value.text(t, Str(StringBuffer(chars)))
+                case .bin:
+                    var bytes = ContiguousArray<UInt8>()
+                    for c in rec { if case .integer(let n) = c { bytes.append(UInt8(truncatingIfNeeded: n)) } }
+                    return .binary(Bin(BinaryBuffer(bytes)))
+                }
+            }
+            var foldText = false
+            if case .text = s { foldText = !caseSensitive }
+            var sorter = RedSort(records: records) { (x: [Value], y: [Value]) throws(Signal) -> Int in
+                if let fn {
+                    // as upstream: the function sees the pair the other way round unless /reverse
+                    let a = argument(x), c = argument(y)
+                    let r = try I.apply(fn, reverse ? [a, c] : [c, a])
+                    switch r {
+                    case .logic(let l): return l ? 1 : -1
+                    case .integer(let k): return Int(k)
+                    case .float(let f): return f > 0 ? 1 : (f < 0 ? -1 : 0)
+                    case .none: return -1
+                    default: return 1
+                    }
+                }
+                let from = all ? 0 : keyOffset
+                let count = all ? step : 1
+                for k in from..<(from + count) {
+                    let l = reverse ? y[k] : x[k], r = reverse ? x[k] : y[k]
+                    if foldText, case .char(let lc) = l, case .char(let rc) = r {
+                        // strings sort without regard to case unless /case
+                        let lf = Compare.foldCase(lc), rf = Compare.foldCase(rc)
+                        if lf != rf { return lf < rf ? -1 : 1 }
+                        continue
+                    }
+                    let c = Compare.sortOrder(l, r, caseSensitive: caseSensitive)
+                    if c != 0 { return c }
+                }
+                return 0
+            }
+            if I.on(b, 10) { try sorter.mergeSort() } else { try sorter.quickSort() }
+            let items = sorter.records.flatMap { $0 }
             switch s {
             case .block(_, let t):
                 try SeriesOps.rearrange(I, t.buf, action: "sort", done: "sorted", index: lo, part: n) { () throws(Signal) in
@@ -794,71 +829,112 @@ extension Natives {
             return v
         }
         I.def("trim", "series head tail auto lines all with str") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            // follows upstream's string.reds / binary.reds / block.reds
             let v = I.stack[b]
             let head = I.on(b, 1)
             let tail = I.on(b, 2)
             let lines = I.on(b, 4)
             let all = I.on(b, 5)
             let with = I.on(b, 6)
+            let withArg = I.stack[b + 7]
             if let blk = v.anyBlock {
-                // blocks: remove none values
+                // blocks: every none goes
                 var cells = Array(blk.buf.cells[blk.head...])
-                if all || (!head && !tail) && false {
-                    cells.removeAll { $0.isNone }
-                } else {
-                    if head || !tail { while let f = cells.first, f.isNone { cells.removeFirst() } }
-                    if tail || !head { while let l = cells.last, l.isNone { cells.removeLast() } }
-                }
+                cells.removeAll { $0.isNone }
                 blk.buf.cells.replaceSubrange(blk.head..., with: cells)
                 blk.buf.nl = nil
                 return v
             }
+            /// The characters `/with` removes (tab, LF, CR and space for a plain /all).
+            @MainActor func withSet() throws(Signal) -> Set<UInt32>? {
+                if !with { return [9, 10, 13, 32] }
+                switch withArg {
+                case .char(let c): return [c]
+                case .integer(let n): return [UInt32(bitPattern: n)]
+                case .binary(let bin): return Set(bin.buf.bytes[bin.head...].map { UInt32($0) })
+                default:
+                    guard let t = withArg.anyString else { throw I.error("script", "invalid-arg", withArg) }
+                    let set = Set(t.buf.s[t.head...])
+                    return set.isEmpty ? nil : set
+                }
+            }
+            if case .binary(let bin) = v {
+                var bytes = Array(bin.buf.bytes[bin.head...])
+                if all && !with {
+                    bytes.removeAll { $0 == 0 }
+                } else if all || with {
+                    if let set = try withSet() { bytes.removeAll { set.contains(UInt32($0)) } }
+                } else {
+                    if head || !tail { while let f = bytes.first, f == 0 { bytes.removeFirst() } }
+                    if tail || !head { while let l = bytes.last, l == 0 { bytes.removeLast() } }
+                }
+                bin.buf.bytes.replaceSubrange(bin.head..., with: bytes)
+                return v
+            }
             guard let str = v.anyString else { throw I.error("script", "invalid-arg", v) }
             var chars = Array(str.buf.s[str.head...])
-            func isWhite(_ c: UInt32) -> Bool { c == 32 || c == 9 || c == 10 || c == 13 }
-            if with {
-                let remove = Set(I.textOf(I.stack[b + 7], for: .string))
-                chars.removeAll { remove.contains($0) }
-            } else if all {
-                chars.removeAll(where: isWhite)
+            func isWhite(_ c: UInt32) -> Bool {
+                (c > 0 && c < 33) || c == 133 || c == 160 || c == 5760 || c == 6158 || (c >= 8192 && c <= 8202) || c == 8232
+                    || c == 8233 || c == 8239 || c == 8287 || c == 12288
+            }
+            func isSpace(_ c: UInt32) -> Bool {
+                c == 32 || c == 9 || c == 133 || c == 160 || c == 5760 || c == 6158 || (c >= 8192 && c <= 8202) || c == 8232
+                    || c == 8233 || c == 8239 || c == 8287 || c == 12288
+            }
+            if all || with {
+                if let set = try withSet() { chars.removeAll { set.contains($0) } }
             } else if lines {
+                // runs of white space become one space; none at either end
                 var out: [UInt32] = []
-                var pendingSpace = false
+                var pad = 0
                 for c in chars {
                     if isWhite(c) {
-                        pendingSpace = !out.isEmpty
+                        if pad == 1 {
+                            out.append(32)
+                            pad = 2
+                        }
                     } else {
-                        if pendingSpace { out.append(32) }
-                        pendingSpace = false
+                        out.append(c)
+                        pad = 1
+                    }
+                }
+                if pad == 2 { out.removeLast() }
+                chars = out
+            } else {
+                var lo = 0, hi = chars.count
+                var appendLF = false
+                if head || !tail { while lo < hi, isWhite(chars[lo]) { lo += 1 } }
+                if tail || !head {
+                    while lo < hi, isWhite(chars[hi - 1]) {
+                        if chars[hi - 1] == 10 { appendLF = true }
+                        hi -= 1
+                    }
+                }
+                var out: [UInt32] = []
+                if !head && !tail {
+                    // the default also trims both edges of every line
+                    var outside = false
+                    var left: Int?
+                    for c in chars[lo..<hi] {
+                        if isSpace(c) {
+                            if outside { continue }
+                            if left == nil { left = out.count }
+                        } else if c == 10 {
+                            outside = true
+                            if let l = left {
+                                out.removeSubrange(l...)
+                                left = nil
+                            }
+                        } else {
+                            outside = false
+                            left = nil
+                        }
                         out.append(c)
                     }
+                } else {
+                    out = Array(chars[lo..<hi])
                 }
-                chars = out
-            } else if head || tail {
-                if head { while let f = chars.first, isWhite(f) { chars.removeFirst() } }
-                if tail { while let l = chars.last, isWhite(l) { chars.removeLast() } }
-            } else {
-                // default: trim both ends of the text and the edges of every line
-                var out: [UInt32] = []
-                var line: [UInt32] = []
-                func flush() {
-                    var l = line
-                    while let f = l.first, f == 32 || f == 9 { l.removeFirst() }
-                    while let e = l.last, e == 32 || e == 9 || e == 13 { l.removeLast() }
-                    out.append(contentsOf: l)
-                }
-                for c in chars {
-                    if c == 10 {
-                        flush()
-                        out.append(10)
-                        line = []
-                    } else {
-                        line.append(c)
-                    }
-                }
-                flush()
-                while let f = out.first, isWhite(f) { out.removeFirst() }
-                while let l = out.last, isWhite(l) { out.removeLast() }
+                if appendLF && !tail { out.append(10) }
                 chars = out
             }
             str.buf.s.replaceSubrange(str.head..., with: chars)

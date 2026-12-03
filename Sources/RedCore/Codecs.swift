@@ -206,6 +206,16 @@ extension Natives {
             let v = I.stack[b]
             return try I.jsonUnescape(v)
         }
+        // tools.red: the debugger's view of the call stack, and whether a tracer is running
+        I.defNew("collect-calls", "[blk [block!]]") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            guard case .block(let out) = I.stack[b] else { return .unset }
+            for (i, name) in I.callNames.enumerated() {
+                out.buf.cells.append(.word(I.globalWord(Symbols.name(name))))
+                out.buf.cells.append(.integer(Int32(i)))
+            }
+            return .unset
+        }
+        I.defNew("tracing?", "[]") { (I: Interpreter, _: Int) throws(Signal) -> Value in .logic(I.tracer != nil) }
         I.def("checksum", "data method with spec") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             let data = try Codecs.bytes(I, I.stack[b])
             guard let method = I.stack[b + 1].anyWord?.name.lowercased() else { throw I.error("script", "invalid-arg", I.stack[b + 1]) }

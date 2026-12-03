@@ -8,6 +8,7 @@ environment/system.red
 environment/reactivity.red
 environment/networking.red
 environment/console/help.red
+environment/tools.red
 environment/codecs/JSON.red
 environment/codecs/CSV.red
 utils/preprocessor.r
