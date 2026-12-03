@@ -283,6 +283,16 @@ extension Natives {
                     if !(try I.loopPass(body, &result)) { return result }
                     i += 1
                 }
+            case .image(let img, let h):
+                var i = h
+                let total = img.width * img.height
+                while i < total {
+                    for w in words {
+                        try I.set(w, i < total ? ImageOps.pixel(img, i) : .none)
+                        i += 1
+                    }
+                    if !(try I.loopPass(body, &result)) { return result }
+                }
             case .none:
                 break
             default:

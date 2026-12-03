@@ -54,6 +54,8 @@ indirect enum DrawOp {
     case curve([CGPoint])
     case spline([CGPoint], closed: Bool)
     case text(CGPoint, String)
+    /// `text pos <rich-text face>`: a laid-out text box.
+    case textBox(CGPoint, Context)
     case font(Context)
     case image(ImageObject, CGPoint?, CGPoint?)
     case push([DrawOp])
@@ -207,7 +209,7 @@ struct DrawParser {
                 guard let sz = point() else { throw bad(start) }
                 size = CGSize(width: sz.x, height: sz.y)
             } else {
-                guard let v = value(pos), case .image(let img) = v else { throw bad(start) }
+                guard let v = value(pos), case .image(let img, _) = v else { throw bad(start) }
                 pos += 1
                 image = img
                 size = CGSize(width: img.width, height: img.height)
@@ -404,7 +406,13 @@ struct DrawParser {
                     let pts = try points(min: 2, at: start)
                     ops.append(.spline(pts, closed: word(["closed"]) != nil))
                 case "text":
-                    guard let p = point(), let v = value(pos), let s = v.anyString else { throw bad(start) }
+                    guard let p = point(), let v = value(pos) else { throw bad(start) }
+                    if case .object(let box) = v {
+                        pos += 1
+                        ops.append(.textBox(p, box))
+                        continue
+                    }
+                    guard let s = v.anyString else { throw bad(start) }
                     pos += 1
                     ops.append(.text(p, s.string))
                 case "font":
@@ -412,7 +420,7 @@ struct DrawParser {
                     pos += 1
                     ops.append(.font(f))
                 case "image":
-                    guard let v = value(pos), case .image(let img) = v else { throw bad(start) }
+                    guard let v = value(pos), case .image(let img, _) = v else { throw bad(start) }
                     pos += 1
                     let a = point()
                     let b = a == nil ? nil : point()
@@ -888,22 +896,10 @@ enum DrawRenderer {
                     .font: state.font, .foregroundColor: state.fontColor ?? penColor(state.pen) ?? NSColor.black,
                 ]
                 NSAttributedString(string: s, attributes: attrs).draw(at: p)
+            case .textBox(let p, let face):
+                RichText.draw(RichText.build(nil, face, defaultColor: penColor(state.pen)), at: p)
             case .font(let f):
-                var size = NSFont.systemFontSize
-                if let n = Numeric.double(Face.get(f, "size")) { size = CGFloat(n) * 94 / 72 }
-                var font = NSFont.systemFont(ofSize: size)
-                if let name = Face.get(f, "name").anyString?.string, let named = NSFont(name: name, size: size) { font = named }
-                var styles: [String] = []
-                switch Face.get(f, "style") {
-                case .word(let w): styles = [w.name.lowercased()]
-                case .block(let b): styles = b.buf.cells.compactMap { $0.anyWord?.name.lowercased() }
-                default: break
-                }
-                var traits: NSFontDescriptor.SymbolicTraits = []
-                if styles.contains("bold") { traits.insert(.bold) }
-                if styles.contains("italic") { traits.insert(.italic) }
-                if !traits.isEmpty { font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: size) ?? font }
-                state.font = font
+                state.font = FontSupport.font(f, defaultSize: NSFont.systemFontSize)
                 if case .tuple(let t) = Face.get(f, "color"), t.count >= 3 {
                     state.fontColor = NSColor(srgbRed: CGFloat(t[0]) / 255, green: CGFloat(t[1]) / 255, blue: CGFloat(t[2]) / 255, alpha: 1)
                 }
@@ -984,5 +980,67 @@ enum ImageRenderer {
             NSGraphicsContext.restoreGraphicsState()
         }
         img.pixels = ContiguousArray(pixels)
+    }
+}
+
+/// Builds an NSFont from a font! object (name, size, style, weight), as upstream's macOS font.reds.
+enum FontSupport {
+    static func styles(_ f: Context) -> [String] {
+        switch Face.get(f, "style") {
+        case .word(let w): return [w.name.lowercased()]
+        case .block(let b): return b.buf.cells.compactMap { $0.anyWord?.name.lowercased() }
+        default: return []
+        }
+    }
+
+    /// NSFontWeightTrait value of a weight from 100 to 900.
+    static func traitWeight(_ weight: Int) -> CGFloat {
+        switch (weight + 50) / 100 {
+        case 0, 1: return -0.8
+        case 2: return -0.6
+        case 3: return -0.4
+        case 4: return 0
+        case 5: return 0.23
+        case 6: return 0.3
+        case 7: return 0.4
+        case 8: return 0.56
+        default: return 0.62
+        }
+    }
+
+    static func font(_ f: Context, defaultSize: CGFloat) -> NSFont {
+        var size = defaultSize
+        if let n = Numeric.double(Face.get(f, "size")) { size = CGFloat(n) * 94 / 72 }
+        let styles = styles(f)
+        var weight = 0
+        if f.find(Symbols.intern("weight")) >= 0, let w = Numeric.int32(Face.get(f, "weight")) { weight = Int(w) }
+        var traits: NSFontDescriptor.SymbolicTraits = []
+        // a weight replaces `bold`
+        if styles.contains("bold") && weight <= 0 { traits.insert(.bold) }
+        if styles.contains("italic") { traits.insert(.italic) }
+        var base = NSFont.systemFont(ofSize: size)
+        var named = false
+        if let name = Face.get(f, "name").anyString?.string,
+            let found = NSFont(name: name, size: size) ?? NSFontManager.shared.font(withFamily: name, traits: [], weight: 5, size: size)
+        {
+            base = found
+            named = true
+        }
+        if weight > 0 {
+            if named, let family = base.familyName {
+                // the family's face closest to the weight
+                var t: [NSFontDescriptor.TraitKey: Any] = [.weight: traitWeight(weight)]
+                if traits.contains(.italic) { t[.symbolic] = NSFontDescriptor.SymbolicTraits.italic.rawValue }
+                let d = NSFontDescriptor(fontAttributes: [.family: family, .traits: t])
+                if let w = NSFont(descriptor: d, size: size) { return w }
+            } else {
+                base = NSFont.systemFont(ofSize: size, weight: NSFont.Weight(traitWeight(weight)))
+            }
+        }
+        if !traits.isEmpty {
+            let d = base.fontDescriptor.withSymbolicTraits(traits)
+            base = NSFont(descriptor: d, size: size) ?? base
+        }
+        return base
     }
 }

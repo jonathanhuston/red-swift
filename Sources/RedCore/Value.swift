@@ -268,7 +268,8 @@ public enum Value {
 
     case vector(Series)
     case money(MoneyObject)
-    case image(ImageObject)
+    /// An image and a 0-based pixel position in it (images are series).
+    case image(ImageObject, Int)
     case event(EventObject)
     case handle(HandleObject)
 }

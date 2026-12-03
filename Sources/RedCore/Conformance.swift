@@ -88,6 +88,11 @@ public enum Conformance {
         I.defNew("--assert-printed?", "[msg]") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
         I.defNew("--assert-red-printed?", "[msg]") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
         I.setGlobal("qt-file-name", .none)
+        // quick-test's scratch folder for files the tests write
+        let tmp = NSTemporaryDirectory() + "red-swift-qt/"
+        try? FileManager.default.createDirectory(atPath: tmp, withIntermediateDirectories: true)
+        I.setGlobal("qt-tmp-dir", .file(Str(StringBuffer(tmp))))
+        I.setGlobal("qt-tmp-file", .file(Str(StringBuffer(tmp + "testfile.txt"))))
 
         let text = String(decoding: data, as: UTF8.self)
         guard let header = Interpreter.headerRange(in: text) else {

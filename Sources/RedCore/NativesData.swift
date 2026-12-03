@@ -12,6 +12,7 @@ extension Natives {
         registerIO(I)
         registerParse(I)
         registerCodecs(I)
+        registerImages(I)
         registerProcess(I)
     }
 

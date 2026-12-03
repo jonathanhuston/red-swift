@@ -214,26 +214,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         var font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         var color: NSColor?
         if case .object(let f) = Face.get(face, "font") {
-            var size = font.pointSize
-            if let n = Numeric.double(Face.get(f, "size")) { size = CGFloat(n) * 94 / 72 }
-            var traits: NSFontDescriptor.SymbolicTraits = []
-            var styles: [String] = []
-            switch Face.get(f, "style") {
-            case .word(let w): styles = [w.name.lowercased()]
-            case .block(let b): styles = b.buf.cells.compactMap { $0.anyWord?.name.lowercased() }
-            default: break
-            }
-            if styles.contains("bold") { traits.insert(.bold) }
-            if styles.contains("italic") { traits.insert(.italic) }
-            var base = NSFont.systemFont(ofSize: size)
-            if let name = Face.get(f, "name").anyString?.string, let named = NSFont(name: name, size: size) ?? NSFontManager.shared.font(withFamily: name, traits: [], weight: 5, size: size) {
-                base = named
-            }
-            if !traits.isEmpty {
-                let d = base.fontDescriptor.withSymbolicTraits(traits)
-                base = NSFont(descriptor: d, size: size) ?? base
-            }
-            font = base
+            font = FontSupport.font(f, defaultSize: font.pointSize)
             color = self.color(Face.get(f, "color"))
         }
         var align: NSTextAlignment?
@@ -274,7 +255,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             bounds.fill()
         }
         let type = Face.type(face)
-        if case .image(let img) = Face.get(face, "image"), let cg = ImageSupport.cgImage(img),
+        if case .image(let img, _) = Face.get(face, "image"), let cg = ImageSupport.cgImage(img),
             let ctx = NSGraphicsContext.current?.cgContext
         {
             // stored top-down; flip so it is the right way up in this flipped view
@@ -308,6 +289,9 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             path.fill()
             NSColor(white: 0, alpha: 0.2).setStroke()
             path.stroke()
+        }
+        if type == "rich-text", case .string = Face.get(face, "text") {
+            RichText.draw(RichText.build(interpreter, face), at: .zero)
         }
         if type == "base", !text(face).isEmpty {
             let a = textAttributes(face)

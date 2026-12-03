@@ -29,6 +29,7 @@ extension Interpreter {
         bootFile("environment/console/help.red")
         bootFile("environment/codecs/JSON.red")
         bootFile("environment/codecs/CSV.red")
+        bootSource("codecs/images", Natives.imageCodecSource)
         // its rules also name the directives as data; those are left alone
         lenientDirectives = true
         bootFile("utils/preprocessor.r")
@@ -217,7 +218,11 @@ extension Interpreter {
                 if w.name.lowercased() != "does", k != i + 3 { body = nil }
                 if let body { markCompiled(body) }
             }
-            if let b = cell.anyBlock { markCompiledBodies(b.buf) }
+            if let b = cell.anyBlock {
+                // everything inside a block handed to `do` is interpreted, function bodies included
+                if i > 0, case .word(let w) = cells[i - 1], Interpreter.interpretedCallers.contains(w.name.lowercased()) { continue }
+                markCompiledBodies(b.buf)
+            }
         }
     }
 

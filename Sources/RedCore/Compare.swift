@@ -85,7 +85,9 @@ public enum Compare {
             return x.complemented == y.complemented && trimmed(x.bytes) == trimmed(y.bytes)
         case (.money(let x), .money(let y)):
             return x.negative == y.negative && x.whole == y.whole && x.fraction == y.fraction
-        case (.image(let x), .image(let y)): return x === y || (x.width == y.width && x.height == y.height && x.pixels == y.pixels)
+        case (.image(let x, let hx), .image(let y, let hy)):
+            // as upstream: same pixel count and same pixels
+            return (x === y && hx == hy) || (x.width * x.height == y.width * y.height && x.pixels == y.pixels)
         case (.handle(let x), .handle(let y)): return x.id == y.id
         case (.string, .file), (.string, .url), (.string, .tag), (.string, .email), (.string, .ref),
             (.file, .string), (.file, .url), (.url, .string), (.url, .file), (.tag, .string), (.email, .string),
@@ -169,7 +171,7 @@ public enum Compare {
         case (.map(let x), .map(let y)): return x === y
         case (.object(let x), .object(let y)), (.error(let x), .error(let y)): return x === y
         case (.bitset(let x), .bitset(let y)): return x === y
-        case (.image(let x), .image(let y)): return x === y
+        case (.image(let x, let hx), .image(let y, let hy)): return x === y && hx == hy
         case (.word(let x), .word(let y)), (.setWord(let x), .setWord(let y)), (.getWord(let x), .getWord(let y)),
             (.litWord(let x), .litWord(let y)):
             return x.sym == y.sym && x.ctx === y.ctx

@@ -96,6 +96,8 @@ public final class ImageObject {
     public var height: Int
     /// RGBA, 4 bytes per pixel, row-major.
     public var pixels: ContiguousArray<UInt8>
+    /// Bumped on every pixel change, so renderers can cache converted bitmaps.
+    public var version = 0
     public init(width: Int, height: Int) {
         self.width = width
         self.height = height

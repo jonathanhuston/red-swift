@@ -156,42 +156,16 @@ extension Interpreter {
         case .date(let d):
             guard let v = DateOps.field(d, sel) else { throw error("script", "invalid-path", .path(path), sel) }
             return v
-        case .image(let img):
+        case .image(let img, let head):
             switch sel {
             case .word(let w):
                 switch w.name.lowercased() {
                 case "size": return .pair(Int32(img.width), Int32(img.height))
-                case "rgb":
-                    var out = ContiguousArray<UInt8>()
-                    out.reserveCapacity(img.width * img.height * 3)
-                    var i = 0
-                    while i < img.pixels.count {
-                        out.append(img.pixels[i])
-                        out.append(img.pixels[i + 1])
-                        out.append(img.pixels[i + 2])
-                        i += 4
-                    }
-                    return .binary(Bin(BinaryBuffer(out)))
-                case "alpha":
-                    var out = ContiguousArray<UInt8>()
-                    var i = 3
-                    while i < img.pixels.count {
-                        out.append(255 - img.pixels[i])
-                        i += 4
-                    }
-                    return .binary(Bin(BinaryBuffer(out)))
-                case "argb":
-                    return .binary(Bin(BinaryBuffer(img.pixels)))
+                case "rgb", "alpha", "argb": return ImageOps.extract(img, w.name.lowercased())
                 default: throw error("script", "invalid-path", .path(path), sel)
                 }
-            case .integer(let n):
-                let i = (Int(n) - 1) * 4
-                guard n >= 1, i + 3 < img.pixels.count else { return .none }
-                return .tuple(Tuple([img.pixels[i], img.pixels[i + 1], img.pixels[i + 2], 255 - img.pixels[i + 3]]))
-            case .pair(let x, let y):
-                guard x >= 1, y >= 1, Int(x) <= img.width, Int(y) <= img.height else { return .none }
-                let i = ((Int(y) - 1) * img.width + Int(x) - 1) * 4
-                return .tuple(Tuple([img.pixels[i], img.pixels[i + 1], img.pixels[i + 2], 255 - img.pixels[i + 3]]))
+            case .integer, .pair:
+                return try ImageOps.pick(self, img, head: head, sel)
             default: throw error("script", "invalid-path", .path(path), sel)
             }
         case .event(let e):
@@ -261,6 +235,18 @@ extension Interpreter {
 
     func pathSet(_ parent: Value, _ sel: Value, _ value: Value, path: Series) throws(Signal) -> Value? {
         switch parent {
+        case .image(let img, let head):
+            switch sel {
+            case .integer, .pair:
+                try ImageOps.poke(self, img, head: head, sel, value)
+            case .word(let w):
+                let name = w.name.lowercased()
+                guard name == "rgb" || name == "alpha" || name == "argb" else { throw error("script", "invalid-path", .path(path), sel) }
+                try ImageOps.setData(self, img, name, value)
+            default:
+                throw error("script", "invalid-path", .path(path), sel)
+            }
+            return nil
         case .block(let s), .paren(let s), .hash(let s), .path(let s), .setPath(let s), .getPath(let s), .litPath(let s):
             var target: Int?
             switch sel {
@@ -290,10 +276,15 @@ extension Interpreter {
             try SeriesOps.pokeChar(self, s.buf, i, c)
             return nil
         case .binary(let b):
-            guard case .integer(let n) = sel, let i = position(b.head, Int(n), b.buf.bytes.count),
-                case .integer(let v) = value
-            else { throw error("script", "bad-path-set", .path(path), sel) }
-            b.buf.bytes[i] = UInt8(truncatingIfNeeded: v)
+            guard case .integer(let n) = sel, let i = position(b.head, Int(n), b.buf.bytes.count) else {
+                throw error("script", "bad-path-set", .path(path), sel)
+            }
+            switch value {
+            case .integer(let v) where v >= 0 && v <= 255: b.buf.bytes[i] = UInt8(v)
+            case .char(let c) where c <= 255: b.buf.bytes[i] = UInt8(c)
+            case .integer, .char: throw error("script", "out-of-range", value)
+            default: throw error("script", "invalid-arg", value)
+            }
             return nil
         case .object(let c), .error(let c):
             guard let w = sel.anyWord else { throw error("script", "invalid-path", .path(path), sel) }

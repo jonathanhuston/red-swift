@@ -155,7 +155,7 @@ public enum ViewBoot {
             guard case .block(let cmds) = I.stack[b + 1] else { return .unset }
             var parser = DrawParser(I, cmds)
             let ops = try parser.parse()
-            if case .image(let img) = I.stack[b] { ImageRenderer.draw(ops, onto: img) }
+            if case .image(let img, _) = I.stack[b] { ImageRenderer.draw(ops, onto: img) }
             return .unset
         }
         routine("draw-face") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
@@ -181,7 +181,24 @@ public enum ViewBoot {
                 title: I.stack[b].anyString?.string, dir: I.stack[b + 1].anyString?.string, multi: I.stack[b + 4].isTruthy)
         }
         routine("request-color") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
-        routine("text-box-metrics") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
+        routine("text-box-metrics") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            guard case .object(let face) = I.stack[b] else { return .none }
+            guard Face.type(face) == "rich-text" else { throw I.error("script", "face-type", Face.get(face, "type")) }
+            guard case .string = Face.get(face, "text") else { return .none }
+            guard backend is AppKitBackend, case .integer(let type) = I.stack[b + 2] else {
+                // the test backend has no text engine: one unit per character, as its size-text
+                if case .integer(let type) = I.stack[b + 2] {
+                    switch type {
+                    case 0, 6: return .point2D(0, 0)
+                    case 2: return .float(1)
+                    case 3: return .point2D(1, 1)
+                    default: return .integer(1)
+                    }
+                }
+                return .none
+            }
+            return RichText.metrics(I, face, I.stack[b + 1], Int(type))
+        }
         routine("set-dark-mode") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
         routine("support-dark-mode?") { (_: Interpreter, _: Int) throws(Signal) -> Value in .logic(false) }
         routine("toggle-gpu") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }

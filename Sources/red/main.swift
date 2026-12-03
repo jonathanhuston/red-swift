@@ -111,9 +111,10 @@ if let path = args.first {
     let scriptDir = URL(fileURLWithPath: I.scriptFile!).deletingLastPathComponent().path
     FileManager.default.changeCurrentDirectoryPath(scriptDir)
     _ = I.execute("change-dir to-file " + Molder.mold(.str(scriptDir + "/")))
-    // a script that names the View module in its header gets the GUI loaded first
+    // As in upstream's console, View is always there for a script, with or without `Needs: View`
+    // (loading it takes about 20 ms; no window system is touched until a window is shown).
     let head = String(decoding: data.prefix(2000), as: UTF8.self)
-    if head.contains("Needs:") && head.range(of: "View", options: .caseInsensitive) != nil {
+    do {
         ViewBoot.boot(I, engine: head.contains("GUI-engine: 'test") ? "test" : "native")
         for p in I.bootProblems { print("boot: \(p)") }
         if let script = scriptedEvents {

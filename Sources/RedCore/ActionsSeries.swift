@@ -274,31 +274,49 @@ extension Interpreter {
 extension Natives {
     static func registerSeries(_ I: Interpreter) {
         // navigation
-        I.def("head", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in try I.needSeries(I.stack[b]).at(0) }
+        I.def("head", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .image(let img, _) = I.stack[b] { return .image(img, 0) }
+            return try I.needSeries(I.stack[b]).at(0)
+        }
         I.def("tail", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .image(let img, _) = I.stack[b] { return .image(img, img.width * img.height) }
             let s = try I.needSeries(I.stack[b])
             return s.at(s.count)
         }
         I.def("next", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .image(let img, let h) = I.stack[b] { return .image(img, Swift.min(h + 1, img.width * img.height)) }
             let s = try I.needSeries(I.stack[b])
             return s.at(s.index + 1)
         }
         I.def("back", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .image(let img, let h) = I.stack[b] { return .image(img, Swift.max(h - 1, 0)) }
             let s = try I.needSeries(I.stack[b])
             return s.at(s.index - 1)
         }
         I.def("skip", "series offset") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .image(let img, let h) = I.stack[b] {
+                guard let p = ImageOps.position(img, head: h, I.stack[b + 1], base: 0) else { throw I.error("script", "invalid-arg", I.stack[b + 1]) }
+                return .image(img, p.offset)
+            }
             let s = try I.needSeries(I.stack[b])
             guard let n = Numeric.int32(I.stack[b + 1]) else { throw I.error("script", "invalid-arg", I.stack[b + 1]) }
             return s.at(s.index + Int(n))
         }
         I.def("at", "series index") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .image(let img, let h) = I.stack[b] {
+                guard let p = ImageOps.position(img, head: h, I.stack[b + 1], base: 1) else { throw I.error("script", "invalid-arg", I.stack[b + 1]) }
+                return .image(img, p.offset)
+            }
             let s = try I.needSeries(I.stack[b])
             guard let n = Numeric.int32(I.stack[b + 1]) else { throw I.error("script", "invalid-arg", I.stack[b + 1]) }
             return s.at(n > 0 ? s.index + Int(n) - 1 : s.index + Int(n))
         }
-        I.def("head?", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in .logic(try I.needSeries(I.stack[b]).index == 0) }
+        I.def("head?", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .image(_, let h) = I.stack[b] { return .logic(h == 0) }
+            return .logic(try I.needSeries(I.stack[b]).index == 0)
+        }
         I.def("tail?", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .image(let img, let h) = I.stack[b] { return .logic(h >= img.width * img.height) }
             let s = try I.needSeries(I.stack[b])
             return .logic(s.index >= s.count)
         }
@@ -313,6 +331,7 @@ extension Natives {
             if let s = v.anyString { return .int(s.index + 1) }
             if case .binary(let s) = v { return .int(s.index + 1) }
             if case .vector(let s) = v { return .int(s.index + 1) }
+            if case .image(_, let h) = v { return .int(h + 1) }
             return .int(try I.needSeries(v).index + 1)
         }
         I.def("length?", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
@@ -323,7 +342,7 @@ extension Natives {
             case .object(let c), .error(let c): return .int(c.count)
             case .tuple(let t): return .int(Int(t.count))
             case .bitset(let bs): return .int(bs.bytes.count * 8)
-            case .image(let img): return .int(img.width * img.height)
+            case .image(let img, _): return .int(img.width * img.height)
             case .none: return .none
             default: throw I.error("script", "invalid-arg", v)
             }
@@ -354,6 +373,10 @@ extension Natives {
             var sel = I.stack[b + 1]
             let value = I.stack[b + 2]
             if case .logic(let l) = sel { sel = .integer(l ? 1 : 2) }
+            if case .image(let img, let h) = v {
+                try ImageOps.poke(I, img, head: h, sel, value)
+                return value
+            }
             if let s = SeriesRef(v) {
                 guard let n = Numeric.int32(sel), let i = I.position(s.index, Int(n), s.count) else {
                     throw I.error("script", "out-of-range", sel)
@@ -364,8 +387,12 @@ extension Natives {
                     guard case .char(let c) = value else { throw I.error("script", "invalid-arg", value) }
                     try SeriesOps.pokeChar(I, t.buf, i, c)
                 case .bin(let t):
-                    guard let byte = Numeric.int32(value) else { throw I.error("script", "invalid-arg", value) }
-                    t.buf.bytes[i] = UInt8(truncatingIfNeeded: byte)
+                    switch value {
+                    case .integer(let n) where n >= 0 && n <= 255: t.buf.bytes[i] = UInt8(n)
+                    case .char(let c) where c <= 255: t.buf.bytes[i] = UInt8(c)
+                    case .integer, .char: throw I.error("script", "out-of-range", value)
+                    default: throw I.error("script", "invalid-arg", value)
+                    }
                 }
                 return value
             }
@@ -399,6 +426,7 @@ extension Natives {
             return s.at(s.index + n)
         }
         I.def("change", "series value part range only dup count") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if case .image(let img, let h) = I.stack[b] { return .image(img, try ImageOps.change(I, img, head: h, I.stack[b + 1])) }
             let s = try I.needSeries(I.stack[b])
             let dup: Int? = I.on(b, 5) ? Numeric.int32(I.stack[b + 6]).map { Int($0) } : nil
             // measure what will be written by inserting into a scratch series of the same kind
@@ -462,10 +490,8 @@ extension Natives {
                 out.bytes = bs.bytes
                 out.complemented = bs.complemented
                 return .bitset(out)
-            case .image(let img):
-                let out = ImageObject(width: img.width, height: img.height)
-                out.pixels = img.pixels
-                return .image(out)
+            case .image(let img, let h):
+                return .image(try ImageOps.copy(I, img, head: h, part: I.on(b, 1) ? I.stack[b + 2] : nil), 0)
             default:
                 return v
             }

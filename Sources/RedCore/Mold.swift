@@ -314,18 +314,47 @@ struct MoldState {
             }
         case .money(let m):
             put(Molder.formMoney(m))
-        case .image(let img):
+        case .image(let img, let head):
+            // upstream image/serialize: pixels from the position on, ten to a line
             put("make image! [\(img.width)x\(img.height) #{")
-            if img.pixels.count <= 4 * 64 {
-                var i = 0
-                while i < img.pixels.count {
-                    put(hex2(img.pixels[i]) + hex2(img.pixels[i + 1]) + hex2(img.pixels[i + 2]))
-                    i += 4
+            let total = img.width * img.height
+            let flat = opts.flat
+            let multi = !flat && (total - head) * 4 > 30
+            let inner = String(repeating: "    ", count: indent + 1)
+            let outer = String(repeating: "    ", count: indent)
+            if multi { put("\n" + inner) }
+            var alpha = false
+            var count = 0
+            var i = Swift.max(0, head)
+            while i < total {
+                let p = i * 4
+                put(hex2(img.pixels[p]) + hex2(img.pixels[p + 1]) + hex2(img.pixels[p + 2]))
+                if img.pixels[p + 3] != 255 { alpha = true }
+                if !flat {
+                    count += 1
+                    if count % 10 == 0 { put("\n" + inner) }
                 }
-            } else {
-                put("...")
+                i += 1
+                if full { break }
             }
-            put("}]")
+            if multi && count % 10 != 0 { put("\n" + outer) }
+            put("}")
+            if alpha {
+                put(" #{\n" + inner)
+                count = 0
+                i = 0
+                while i < total {
+                    put(hex2(255 - img.pixels[i * 4 + 3]))
+                    if !flat {
+                        count += 1
+                        if count % 10 == 0 { put("\n" + inner) }
+                    }
+                    i += 1
+                    if full { break }
+                }
+                put("\n" + outer + "}")
+            }
+            put("]")
         case .event(let e):
             put("make event! [type: '" + Symbols.name(e.type) + " offset: ")
             mold(e.offset, indent: indent)

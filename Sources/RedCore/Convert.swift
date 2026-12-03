@@ -605,44 +605,45 @@ extension Interpreter {
         case .native, .action, .routine:
             throw badMake(type, spec)
         case .image:
-            // make image! 40x40  |  make image! [40x40 255.0.0]  |  make image! [40x40 #{rgb...}]
+            // make image! 40x40  |  [40x40 255.0.0]  |  [40x40 #{rgb...}]  |  [40x40 #{rgb...} #{alpha...}]
             var size: Value = spec
             var fill: Value = .none
-            if case .block(let b) = spec, b.length >= 1 {
-                size = b.buf.cells[b.head]
-                if case .word(let w) = size { size = try get(w) }
-                if b.length >= 2 {
-                    fill = b.buf.cells[b.head + 1]
-                    if case .word(let w) = fill { fill = try get(w) }
+            var alpha: Value = .none
+            if case .block(let b) = spec {
+                func item(_ i: Int) throws(Signal) -> Value {
+                    guard b.head + i < b.buf.cells.count else { return .none }
+                    let c = b.buf.cells[b.head + i]
+                    if case .word(let w) = c { return try get(w) }
+                    return c
+                }
+                if b.length == 0 { throw error("script", "invalid-arg", spec) }
+                size = try item(0)
+                fill = try item(1)
+                alpha = try item(2)
+                guard case .pair = size else { throw error("script", "invalid-arg", size) }
+                switch fill {
+                case .none, .tuple, .binary: break
+                default: throw error("script", "invalid-arg", fill)
+                }
+                switch alpha {
+                case .none, .binary: break
+                default: throw error("script", "invalid-arg", alpha)
                 }
             }
-            guard case .pair(let w, let h) = size, w >= 0, h >= 0 else { throw badMake(type, spec) }
-            let img = ImageObject(width: Int(w), height: Int(h))
+            if case .image(let src, let h) = spec { return .image(try ImageOps.copy(self, src, head: h, part: nil), 0) }
+            guard case .pair(let pw, let ph) = size else {
+                if let hook = toHook, let v = try hook(self, type, spec) { return v }
+                throw badMake(type, spec)
+            }
+            let img = ImageObject(width: Int(Swift.max(0, pw)), height: Int(Swift.max(0, ph)))
             switch fill {
-            case .tuple(let t):
-                let a: UInt8 = t.count >= 4 ? 255 - t[3] : 255
-                var i = 0
-                while i < img.pixels.count {
-                    img.pixels[i] = t[0]
-                    img.pixels[i + 1] = t[1]
-                    img.pixels[i + 2] = t[2]
-                    img.pixels[i + 3] = a
-                    i += 4
-                }
-            case .binary(let bin):
-                let bytes = bin.buf.bytes
-                var p = bin.head
-                var i = 0
-                while i < img.pixels.count && p + 2 < bytes.count {
-                    img.pixels[i] = bytes[p]
-                    img.pixels[i + 1] = bytes[p + 1]
-                    img.pixels[i + 2] = bytes[p + 2]
-                    p += 3
-                    i += 4
-                }
+            case .tuple, .binary: try ImageOps.setData(self, img, "rgb", fill)
             default: break
             }
-            return .image(img)
+            if case .tuple(let t) = fill, t.count > 3 { try ImageOps.setData(self, img, "alpha", .integer(Int32(t[3]))) }
+            if case .binary = alpha { try ImageOps.setData(self, img, "alpha", alpha) }
+            img.version = 0
+            return .image(img, 0)
         case .event:
             // make event! [type: 'click face: f offset: 10x10 key: #"a" flags: [shift]]
             guard case .block(let b) = spec else { throw badMake(type, spec) }
