@@ -59,6 +59,10 @@ extension Natives {
             }
             return .tuple(Tuple(bytes))
         }
+        I.defNew("expand-directives", "[\"Expands preprocessor directives in a block\" code [block! paren!] /clean]") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if let s = I.stack[b].anyBlock { try I.preprocessUser(s.buf, file: I.scriptFile ?? "script.red") }
+            return I.stack[b]
+        }
         I.defNew("last-lf?", "[]") { (_: Interpreter, _: Int) throws(Signal) -> Value in .logic(true) }
 
         I.def("get-env", "var") { (I: Interpreter, b: Int) throws(Signal) -> Value in

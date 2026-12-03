@@ -31,7 +31,18 @@ extension Interpreter {
             from = 2
         }
         let buf = try load(source)
+        if isScript { try preprocessUser(buf, file: scriptFile ?? "script.red") }
         return try evalBlock(buf, from)
+    }
+
+    /// Assigns an object field as Red code would (firing `on-change*`), reporting any error.
+    public func assignField(_ object: Context, _ index: Int, _ value: Value) -> Outcome {
+        do {
+            try setObjectField(object, index, value, word: Word(object.syms[index], ctx: object, index: Int32(index)))
+            return .value(value)
+        } catch {
+            return outcome(of: error)
+        }
     }
 
     public func outcome(of signal: Signal) -> Outcome {

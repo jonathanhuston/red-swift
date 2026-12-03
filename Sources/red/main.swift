@@ -106,6 +106,11 @@ if let path = args.first {
         exit(1)
     }
     I.scriptArgs = Array(args.dropFirst())
+    I.scriptFile = URL(fileURLWithPath: path).standardizedFileURL.path
+    // as upstream's do-file: a script runs with its own folder as the current directory
+    let scriptDir = URL(fileURLWithPath: I.scriptFile!).deletingLastPathComponent().path
+    FileManager.default.changeCurrentDirectoryPath(scriptDir)
+    _ = I.execute("change-dir to-file " + Molder.mold(.str(scriptDir + "/")))
     // a script that names the View module in its header gets the GUI loaded first
     let head = String(decoding: data.prefix(2000), as: UTF8.self)
     if head.contains("Needs:") && head.range(of: "View", options: .caseInsensitive) != nil {
@@ -119,6 +124,14 @@ if let path = args.first {
                 guard parts.count == 2 else { continue }
                 if parts[0] == "wait" {
                     at += Double(parts[1]) ?? 0
+                } else if parts[0] == "type" {
+                    // "type hello" or "type hello\n" (a trailing \n presses Return)
+                    let text = String(parts[1]).replacingOccurrences(of: "\\n", with: "\n")
+                    let t = Timer(timeInterval: at, repeats: false) { _ in
+                        MainActor.assumeIsolated { ViewBoot.appKit?.postKeys(text) }
+                    }
+                    RunLoop.main.add(t, forMode: .default)
+                    at += 0.3
                 } else if parts[0] == "click" {
                     let xy = parts[1].split(separator: ",").compactMap { Double($0) }
                     guard xy.count == 2 else { continue }

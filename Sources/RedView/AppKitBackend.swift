@@ -2,7 +2,7 @@ import AppKit
 import RedCore
 
 /// A flipped view that paints a `base`-like face: background colour, image, text, then Draw.
-final class RedBaseView: NSView {
+class RedBaseView: NSView {
     weak var backend: AppKitBackend?
     var face: Context?
     override var isFlipped: Bool { true }
@@ -41,9 +41,75 @@ final class RedBaseView: NSView {
         backend.send("alt-up", face: face, offset: point(event), flags: backend.flags(event))
     }
 
+    // keyboard
+    override var acceptsFirstResponder: Bool {
+        guard let backend, let face else { return false }
+        return backend.wantsKeys(face)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard let backend, let face else { return }
+        let key = backend.keyValue(event)
+        let flags = backend.flags(event)
+        if backend.send("key-down", face: face, flags: flags, key: key) == "stop" { return }
+        backend.send("key", face: face, flags: flags, key: key)
+    }
+
+    override func keyUp(with event: NSEvent) {
+        guard let backend, let face else { return }
+        backend.send("key-up", face: face, flags: backend.flags(event), key: backend.keyValue(event))
+    }
+
+    // hover: `over` on entering and leaving, and on every move for all-over or draggable faces
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self,
+            userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard let backend, let face else { return }
+        backend.send("over", face: face, offset: point(event), flags: backend.flags(event))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard let backend, let face else { return }
+        backend.send("over", face: face, offset: point(event), flags: backend.flags(event) | EventObject.away)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard let backend, let face, backend.wantsEveryMove(face) else { return }
+        backend.send("over", face: face, offset: point(event), flags: backend.flags(event))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let backend, let face, backend.wantsEveryMove(face) else { return }
+        backend.send("over", face: face, offset: point(event), flags: backend.flags(event) | EventObject.down)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let backend, let face, Face.type(face) != "window", case .block(let block) = Face.get(face, "menu"),
+            let handle = Face.handle(face)
+        else { return super.menu(for: event) }
+        return backend.buildMenu(block, title: "", handle: handle)
+    }
+
     override func scrollWheel(with event: NSEvent) {
         guard let backend, let face else { return }
         backend.send("wheel", face: face, offset: point(event), flags: backend.flags(event), picked: .float(Double(event.scrollingDeltaY)))
+    }
+}
+
+/// A push-button cell whose title may use nearly the whole width. Upstream's VID sizes buttons
+/// for the narrow bezel insets of older macOS; with today's wider insets labels would be clipped.
+final class RedButtonCell: NSButtonCell {
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        var r = super.titleRect(forBounds: rect)
+        r.origin.x = rect.minX + 3
+        r.size.width = rect.width - 6
+        return r
     }
 }
 
@@ -57,8 +123,17 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
     public var headless = false
 
     private var nextHandle = 1000
-    private var objects: [Int: NSObject] = [:]
+    var objects: [Int: NSObject] = [:]
     private var faces: [Int: Context] = [:]
+
+    /// Handles by face, for the moment between creating a view and Red storing its handle.
+    private var handles: [ObjectIdentifier: Int] = [:]
+
+    func face(forHandle handle: Int) -> Context? { faces[handle] }
+    func view(of face: Context) -> NSView? {
+        guard let h = handles[ObjectIdentifier(face)] ?? Face.handle(face) else { return nil }
+        return objects[h] as? NSView
+    }
     private var timers: [Int: Timer] = [:]
     private var awake: Value?
 
@@ -103,7 +178,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         Face.get(face, "text").anyString?.string ?? ""
     }
 
-    private func pair(_ v: Value) -> (CGFloat, CGFloat) {
+    func pair(_ v: Value) -> (CGFloat, CGFloat) {
         switch v {
         case .pair(let x, let y): return (CGFloat(x), CGFloat(y))
         case .point2D(let x, let y): return (CGFloat(x), CGFloat(y))
@@ -175,7 +250,43 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             c.setFill()
             bounds.fill()
         }
-        if Face.type(face) == "base", !text(face).isEmpty {
+        let type = Face.type(face)
+        if case .image(let img) = Face.get(face, "image"), let cg = ImageSupport.cgImage(img),
+            let ctx = NSGraphicsContext.current?.cgContext
+        {
+            // stored top-down; flip so it is the right way up in this flipped view
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: bounds.height)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(cg, in: bounds)
+            ctx.restoreGState()
+        }
+        if type == "group-box" {
+            let title = attributed(face, defaultAlign: .left)
+            let titleSize = title.size()
+            let top = text(face).isEmpty ? 3 : titleSize.height / 2
+            let frame = NSRect(x: 3.5, y: top + 0.5, width: bounds.width - 7, height: bounds.height - top - 4)
+            let path = NSBezierPath(roundedRect: frame, xRadius: 5, yRadius: 5)
+            NSColor(white: 0, alpha: 0.04).setFill()
+            path.fill()
+            NSColor(white: 0, alpha: 0.2).setStroke()
+            path.stroke()
+            if !text(face).isEmpty {
+                let box = NSRect(x: 12, y: 0, width: titleSize.width + 6, height: titleSize.height)
+                (color(Face.get(face, "color")) ?? NSColor.windowBackgroundColor).setFill()
+                box.fill()
+                title.draw(at: NSPoint(x: 15, y: 0))
+            }
+        }
+        if type == "tab-panel" {
+            let frame = NSRect(x: 0.5, y: 14.5, width: bounds.width - 1, height: bounds.height - 15)
+            let path = NSBezierPath(roundedRect: frame, xRadius: 5, yRadius: 5)
+            NSColor(white: 0, alpha: 0.04).setFill()
+            path.fill()
+            NSColor(white: 0, alpha: 0.2).setStroke()
+            path.stroke()
+        }
+        if type == "base", !text(face).isEmpty {
             let a = textAttributes(face)
             let s = attributed(face, defaultAlign: .center)
             let size = s.size()
@@ -238,9 +349,13 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         switch type {
         case "button", "toggle", "check", "radio":
             let b = NSButton(frame: frame)
+            if type == "button" || type == "toggle" { b.cell = RedButtonCell(textCell: "") }
             b.target = self
             b.action = #selector(buttonAction(_:))
             b.tag = handle
+            // labels are clipped, never wrapped (a wrapped label drops its last word)
+            b.cell?.wraps = false
+            b.cell?.lineBreakMode = .byClipping
             switch type {
             case "check": b.setButtonType(.switch)
             case "radio": b.setButtonType(.radio)
@@ -274,20 +389,25 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             t.isEditable = false
             t.isSelectable = false
             view = t
-        case "field":
-            let t = NSTextField(frame: frame)
-            t.target = self
-            t.action = #selector(fieldAction(_:))
-            t.tag = handle
-            view = t
         default:
-            let b = RedBaseView(frame: frame)
-            b.backend = self
-            b.face = face
-            view = b
+            if let widget = makeWidget(type, face, frame, handle) {
+                view = widget
+            } else {
+                let b = RedBaseView(frame: frame)
+                b.backend = self
+                b.face = face
+                view = b
+            }
         }
         objects[handle] = view
         faces[handle] = face
+        handles[ObjectIdentifier(face)] = handle
+        if type == "tab-panel" {
+            // upstream's macOS path realizes the panes before their tab-panel; adopt them now
+            for pane in Face.pane(face) {
+                if let v = self.view(of: pane), v.superview == nil { view.addSubview(v) }
+            }
+        }
         apply(face, to: view, all: true)
         if let win = objects[parent] as? NSWindow {
             win.contentView?.addSubview(view)
@@ -296,6 +416,23 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         }
         startTimer(handle, face)
         return handle
+    }
+
+    /// Places a tab-panel's panes in its content area and shows only the selected one.
+    func layoutTabs(_ tab: Context) {
+        var selected = selectedIndex(tab)
+        let panes = Face.pane(tab)
+        if selected < 0 && !panes.isEmpty {
+            selected = 0
+            Face.setQuiet(tab, "selected", .integer(1))
+        }
+        let (w, h) = pair(Face.get(tab, "size"))
+        for (i, pane) in panes.enumerated() {
+            guard let v = view(of: pane) else { continue }
+            v.frame = NSRect(x: 1, y: 28, width: max(0, w - 2), height: max(0, h - 29))
+            v.isHidden = i != selected
+
+        }
     }
 
     private func interpreterSelect(_ block: Series, _ key: String) -> String? {
@@ -315,7 +452,12 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         let frame = NSRect(x: x, y: y, width: w, height: h)
         if view.frame != frame { view.frame = frame }
         view.isHidden = !Face.get(face, "visible?").isTruthy
-        if let b = view as? NSButton {
+        defer {
+            // a tab-panel decides where its panes go and which one shows
+            if case .object(let parent) = Face.get(face, "parent"), Face.type(parent) == "tab-panel" { layoutTabs(parent) }
+        }
+        if applyWidget(face, view) { return }
+        if let b = view as? NSButton, !(view is NSPopUpButton) {
             b.attributedTitle = attributed(face, defaultAlign: .center)
             b.isEnabled = isEnabled(face)
             if Face.type(face) != "button" {
@@ -369,6 +511,8 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
                 }
             }
             win.contentView?.needsDisplay = true
+            if mask & 0x400 != 0 { applyFocus(win, face) }
+            if mask & 0x40 != 0 { installWindowMenu(face, handle: h.id) }
         } else if let view = objects[h.id] as? NSView {
             apply(face, to: view, all: false)
         }
@@ -387,6 +531,10 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
 
     public func showWindow(_ I: Interpreter, handle: Int) {
         guard let win = objects[handle] as? NSWindow else { return }
+        if let face = face(forHandle: handle) {
+            installWindowMenu(face, handle: handle)
+            applyFocus(win, face)
+        }
         if headless {
             win.contentView?.layoutSubtreeIfNeeded()
         } else {
@@ -411,6 +559,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         }
         objects[h] = nil
         faces[h] = nil
+        handles[ObjectIdentifier(face)] = nil
         Face.setQuiet(face, "state", .none)
     }
 
@@ -496,14 +645,9 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             Face.setQuiet(face, "data", .logic(sender.state == .on))
             send("change", face: face)
         } else {
+            // for a radio, Red's own handler turns the click into `change` and clears its siblings
             send("click", face: face)
         }
-    }
-
-    @objc private func fieldAction(_ sender: NSTextField) {
-        guard let face = faces[sender.tag] else { return }
-        Face.setQuiet(face, "text", .str(sender.stringValue))
-        send("enter", face: face)
     }
 
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -538,6 +682,27 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
                     windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
                 {
                     NSApp.postEvent(e, atStart: false)
+                }
+            }
+            return
+        }
+    }
+
+    /// Posts key presses for each character of `text` to the first window ("\n" is Return).
+    public func postKeys(_ text: String) {
+        for obj in objects.values {
+            guard let win = obj as? NSWindow else { continue }
+            for ch in text {
+                let isReturn = ch == "\n"
+                let chars = isReturn ? "\r" : String(ch)
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    if let e = NSEvent.keyEvent(
+                        with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: win.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                        isARepeat: false, keyCode: isReturn ? 36 : 0)
+                    {
+                        NSApp.postEvent(e, atStart: false)
+                    }
                 }
             }
             return

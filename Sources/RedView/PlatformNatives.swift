@@ -154,8 +154,19 @@ public enum ViewBoot {
             return .unset
         }
         routine("request-font") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
-        routine("request-file") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
-        routine("request-dir") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
+        routine("request-file") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            guard let appKit = backend as? AppKitBackend else { return .none }
+            var filters: [String] = []
+            if case .block(let f) = I.stack[b + 2] { filters = f.buf.cells.compactMap { $0.anyString?.string } }
+            return appKit.requestFile(
+                title: I.stack[b].anyString?.string, name: I.stack[b + 1].anyString?.string, filters: filters,
+                save: I.stack[b + 3].isTruthy, multi: I.stack[b + 4].isTruthy)
+        }
+        routine("request-dir") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            guard let appKit = backend as? AppKitBackend else { return .none }
+            return appKit.requestDir(
+                title: I.stack[b].anyString?.string, dir: I.stack[b + 1].anyString?.string, multi: I.stack[b + 4].isTruthy)
+        }
         routine("request-color") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
         routine("text-box-metrics") { (_: Interpreter, _: Int) throws(Signal) -> Value in .none }
         routine("set-dark-mode") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }

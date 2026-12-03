@@ -72,6 +72,10 @@ public final class Interpreter {
     public var guiEngine = "native" {
         didSet { configCtx = nil }
     }
+    /// True while directives are being resolved in a vendored boot file (as opposed to a user script).
+    var expandingVendor = false
+    /// Path of the user script being run, for resolving its `#include`s.
+    public var scriptFile: String?
     /// Included files that are deliberately left out (by file name).
     public var skippedIncludes: Set<String> = []
 

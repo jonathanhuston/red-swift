@@ -114,6 +114,8 @@ extension Interpreter {
         if case .word(let w)? = buf.cells.first, w.name == "Red", buf.cells.count > 1, case .block = buf.cells[1] {
             start = 2
         }
+        expandingVendor = true
+        defer { expandingVendor = false }
         do {
             try preprocess(buf, file: file)
         } catch {

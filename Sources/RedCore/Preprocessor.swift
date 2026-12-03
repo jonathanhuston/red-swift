@@ -1,3 +1,5 @@
+import Foundation
+
 /// The subset of Red's compile-time directives needed to load the vendored environment files:
 /// `#system` blocks are dropped, routines give way to same-named natives, and `#if`, `#either`,
 /// `#switch` and `#include` are resolved against a fixed build configuration.
@@ -40,6 +42,29 @@ extension Interpreter {
         try expand(buf, file: file)
     }
 
+    /// True when the block contains anything that looks like a directive (cheap pre-check).
+    func hasDirectives(_ buf: BlockBuffer) -> Bool {
+        for cell in buf.cells {
+            if case .issue(let w) = cell {
+                switch w.name.lowercased() {
+                case "if", "either", "switch", "include", "do", "system", "system-global": return true
+                default: break
+                }
+            }
+            if let b = cell.anyBlock, hasDirectives(b.buf) { return true }
+        }
+        return false
+    }
+
+    /// Resolves directives in a user script (`file` is its path, for includes).
+    public func preprocessUser(_ buf: BlockBuffer, file: String) throws(Signal) {
+        guard hasDirectives(buf) else { return }
+        let saved = expandingVendor
+        expandingVendor = false
+        defer { expandingVendor = saved }
+        try preprocess(buf, file: file)
+    }
+
     private func replace(_ buf: BlockBuffer, _ range: Range<Int>, with cells: ContiguousArray<Value>) {
         buf.cells.replaceSubrange(range, with: cells)
         if buf.nl != nil {
@@ -70,9 +95,19 @@ extension Interpreter {
                     }
                 case "do":
                     var j = i + 1
-                    if j < n, case .word(let k) = buf.cells[j], k.name == "keep" { j += 1 }
-                    if j < n, case .block = buf.cells[j] {
-                        replace(buf, i..<(j + 1), with: isValuePosition(buf, i) ? [.none] : [])
+                    var keep = false
+                    if j < n, case .word(let k) = buf.cells[j], k.name == "keep" {
+                        keep = true
+                        j += 1
+                    }
+                    if j < n, case .block(let code) = buf.cells[j] {
+                        if expandingVendor {
+                            // upstream runs these at compile time with Rebol; their results are supplied natively
+                            replace(buf, i..<(j + 1), with: isValuePosition(buf, i) ? [.none] : [])
+                        } else {
+                            let result = try evalBlock(code.buf, code.index)
+                            replace(buf, i..<(j + 1), with: keep ? [result] : [])
+                        }
                         continue
                     }
                 case "if":
@@ -119,10 +154,22 @@ extension Interpreter {
                     if i + 1 < n, case .file(let f) = buf.cells[i + 1] {
                         let path = resolveInclude(f.string, from: file)
                         var included = ContiguousArray<Value>()
-                        if !skippedIncludes.contains(path.split(separator: "/").last.map(String.init) ?? path),
-                            let raw = VendorLoader.source(path),
-                            let inc = try? Lexer(patched(path, raw)).scanAll()
-                        {
+                        var source: String?
+                        if expandingVendor {
+                            if !skippedIncludes.contains(path.split(separator: "/").last.map(String.init) ?? path),
+                                let raw = VendorLoader.source(path)
+                            {
+                                source = patched(path, raw)
+                            }
+                        } else {
+                            // a user script's include is read from disk, relative to the including file
+                            let disk = f.string.hasPrefix("/") ? f.string : (file.hasPrefix("/") ? path.hasPrefix("/") ? path : "/" + path : path)
+                            guard let data = FileManager.default.contents(atPath: disk) else {
+                                throw error("access", "cannot-open", buf.cells[i + 1])
+                            }
+                            source = String(decoding: data, as: UTF8.self)
+                        }
+                        if let source, let inc = try? Lexer(source).scanAll() {
                             bind(inc, to: global)
                             try preprocess(inc, file: path)
                             var start = 0
@@ -143,7 +190,7 @@ extension Interpreter {
             case .setWord:
                 // name: routine [spec] [body]  ->  name: <native built from that spec>
                 let n = buf.cells.count
-                if i + 3 < n, case .setWord(let name) = buf.cells[i], case .word(let r) = buf.cells[i + 1],
+                if expandingVendor, i + 3 < n, case .setWord(let name) = buf.cells[i], case .word(let r) = buf.cells[i + 1],
                     Symbols.canon(r.sym) == Interpreter.routineSym, case .block(let spec) = buf.cells[i + 2],
                     case .block = buf.cells[i + 3]
                 {
