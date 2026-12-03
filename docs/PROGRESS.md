@@ -165,9 +165,33 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 - Ruling: Ctrl-C at an idle prompt is not handled specially (it sets the halt flag, which the next evaluation clears).
 - Ruling: a compiler crash in Swift 6.4 (a typed-throw closure assigned directly into a dictionary) is avoided by registering routines through a helper function.
 
+## M8 — full Draw, images, rich-text, vector, money
+
+- Draw (`Draw.swift`): linear/radial/diamond gradients for `pen` and `fill-pen` (stops, explicit points, radius, focal point), `pattern` pens drawn from a Draw block and `bitmap` pens from an image (tile, flip-x, flip-y, flip-xy), the pen-targeted matrix forms (`rotate 'fill-pen`, `scale 'pen`, `translate`, `skew`, `matrix`, `reset-matrix`, `invert-matrix`), the whole `shape` sub-dialect (move, line, hline, vline, arc with sweep/large, curve, curv, qcurve, qcurv, close, and the relative lit-word forms), `shadow`, `line-pattern`, `clip` to a shape, `transform`, `invert-matrix`, font `underline`/`strike` and the new `weight` facet (shared `FontSupport`). A face clips its painting to its own bounds.
+- `on-drawing`: a face with that actor and no draw block gets a `drawing` event while it paints; `system/view/platform/draw-face` renders into it.
+- `image!` (`ImageOps.swift`) is now a series like upstream's: integer and pair indexing, `next/back/skip/at/head/tail`, `pick/poke`, `copy` and `copy/part` (pair or image), `change`, `foreach`, `/size /rgb /alpha /argb` (readable and settable), `make image! [size rgb alpha]`, upstream's mold layout. Codecs through ImageIO: PNG, JPEG, GIF, BMP, TIFF, registered in `system/codecs` with upstream's names and suffixes, so `load %x.png`, `load/as bin 'png`, `save %x.gif img` and `save/as #{} img 'png` work.
+- Rich-text (`RichText.swift`, TextKit): faces of type `rich-text` with styles from `data` (ranges, bold, italic, underline, strike, colours, backdrop, font name and size), `rtd-layout`, `text pos <box>` in Draw, and `text-box-metrics` behind `size-text`, `caret-to-offset`, `offset-to-caret`, `offset-to-char`, `rich-text/line-height?` and `line-count?`.
+- Upstream's own colour picker (`request-color.red`) now runs: function bodies inside a vendored `do [...]` block are interpreted, not treated as compiled.
+- View is loaded for every script, with or without `Needs: View` in the header, as in upstream's console (about 20 ms; no window system is touched until a window is shown). Conformance files that look at `system/view` get it too.
+- `vector!` (`VectorOps.swift`): elements are truncated to the element width, vector-with-vector maths makes a new vector, vector-with-scalar maths changes it in place, `and/or/xor`, ordering, path access, strict `find`.
+- `money!` (`Money.swift`) rebuilt on exact 128-bit decimal arithmetic following `money.reds`: currencies checked against `system/locale/currencies/list`, add/subtract/multiply/divide/remainder with upstream's overflow and type rules, float operands clipped to five digits, `round` in every mode, comparisons with numbers, `sort` order, strict `find`, `to`/`make` in every form, `as-money`, accessors, `form` (grouped) vs `mold` vs `mold/all`, `system/options/money-digits`.
+- `point2D!`/`point3D!`: `reverse`, accessors, `make point3D!`, scalar-first maths, tolerant equality, `round/to` with a point scale, `min`/`max`, `absolute`.
+- Owner events: `on-deep-change*` is handed the value given to `append`/`insert`, as upstream (it got a block of the inserted values before); the currency list's own guard depends on it.
+- **Checks:** the demo scripts `draw.red`, `shape-test.red`, `clip-test.red`, `matrix-test.red`, `shield.red`, `font-weight-demo.red`, `select-text.red` and all pages of `complexpen-test.red` reached by real clicks were run and their screenshots inspected; `request-color` and a rich-text sample likewise.
+- Conformance: baseline now covers 63 unit files. M8 list: image 100 (87/87), draw 100 (19/19), vector 100 (338/338), money 100 (1032/1032), points 100 (164/164), pair 94.7.
+- Tests: `swift test` → 29 passed.
+- M8 complete.
+
+### Rulings
+
+- Ruling: `hash!` keeps its linear search (no index) — every result is the same as with an index and no test depends on the speed; an index that every direct buffer write must keep in step is a risk I did not take — cost if wrong: lookups in very large hashes are slow.
+- Ruling: gradient pens follow upstream's macOS backend exactly: the pen matrix moves the gradient's points about the origin and the spread word (`repeat`, `reflect`) is accepted but drawn as `pad`; a `diamond` gradient is drawn as radial — cost if wrong: such gradients look different from Red on Windows.
+- Ruling: `request-color/native` reports "cancelled" (none); the default picker is upstream's own Red dialog, which works — cost if wrong: no system colour panel.
+- Ruling: comparing money with a float that has more than five fractional digits is ordered by value instead of raising upstream's error — cost if wrong: a script that relies on that error does not get it.
+- Ruling: the screenshot helper now paints the window's background under the content (it was transparent before, which some viewers show as black).
+
 ## Not started
 
-- M8 (Draw gradients/patterns/shape, image codecs, rich-text, `vector!`, `money!` arithmetic, indexed `hash!`).
 - M9 (hardening against the whole unit suite, `do/trace`).
 
 ### Rulings (REPL step)

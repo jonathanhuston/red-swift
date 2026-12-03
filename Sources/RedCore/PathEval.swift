@@ -68,6 +68,29 @@ extension Interpreter {
 
     func pathGet(_ parent: Value, _ sel: Value, path: Series) throws(Signal) -> Value {
         switch parent {
+        case .money(let m):
+            var index = 0
+            switch sel {
+            case .integer(let n): index = Int(n)
+            case .word(let w):
+                switch w.name.lowercased() {
+                case "code": index = 1
+                case "amount": index = 2
+                default: break
+                }
+            default: break
+            }
+            switch index {
+            case 1: return m.currency.isEmpty ? .none : .word(Word(m.currency))
+            case 2: return .money(MoneyObject(units: m.units, currency: ""))
+            default:
+                if path.length == 0 { throw error("script", "out-of-range", sel) }
+                throw error("script", "invalid-path", .path(path), sel)
+            }
+        case .vector(let s):
+            guard case .integer(let n) = sel else { throw error("script", "invalid-path", .path(path), sel) }
+            guard let i = position(s.head, Int(n), s.buf.cells.count) else { return .none }
+            return s.buf.cells[i]
         case .block(let s), .paren(let s), .hash(let s), .path(let s), .setPath(let s), .getPath(let s), .litPath(let s):
             switch sel {
             case .integer(let n):
@@ -235,6 +258,13 @@ extension Interpreter {
 
     func pathSet(_ parent: Value, _ sel: Value, _ value: Value, path: Series) throws(Signal) -> Value? {
         switch parent {
+        case .vector(let s):
+            guard case .integer(let n) = sel, let i = position(s.head, Int(n), s.buf.cells.count) else {
+                throw error("script", "bad-path-set", .path(path), sel)
+            }
+            guard let fitted = VectorOps.fit(s.buf, value) else { throw error("script", "invalid-arg", value) }
+            try SeriesOps.poke(self, s.buf, i, fitted)
+            return nil
         case .image(let img, let head):
             switch sel {
             case .integer, .pair:
@@ -307,6 +337,14 @@ extension Interpreter {
             switch accessor(sel, ["x", "y"]) {
             case 1: return .point2D(Float(n), y)
             case 2: return .point2D(x, Float(n))
+            default: throw error("script", "invalid-path", .path(path), sel)
+            }
+        case .point3D(let x, let y, let z):
+            guard let n = Numeric.double(value) else { throw error("script", "invalid-arg", value) }
+            switch accessor(sel, ["x", "y", "z"]) {
+            case 1: return .point3D(Float(n), y, z)
+            case 2: return .point3D(x, Float(n), z)
+            case 3: return .point3D(x, y, Float(n))
             default: throw error("script", "invalid-path", .path(path), sel)
             }
         case .tuple(var t):

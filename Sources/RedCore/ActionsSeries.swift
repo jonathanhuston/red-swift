@@ -32,13 +32,17 @@ extension Interpreter {
             if !spliced { items = [value] }
             if let elementType {
                 // a vector only holds values of its element type
-                for item in items where item.type != elementType { throw error("script", "invalid-arg", item) }
+                _ = elementType
+                for i in items.indices {
+                    guard let fitted = VectorOps.fit(target.buf, items[i]) else { throw error("script", "invalid-arg", items[i]) }
+                    items[i] = fitted
+                }
             }
             if times > 1 {
                 let one = items
                 for _ in 1..<times { items.append(contentsOf: one) }
             }
-            try SeriesOps.insert(self, target.buf, at: at, items, action: action)
+            try SeriesOps.insert(self, target.buf, at: at, items, action: action, new: value)
             return items.count
         case .text(let type, let target):
             var chars = textOf(value, for: type)
@@ -123,6 +127,7 @@ extension Interpreter {
             let cells = b.buf.cells
             guard i < limit else { return nil }
             func eq(_ a: Value, _ v: Value) -> Bool {
+                if a.type == .money || v.type == .money { return MoneyOps.findEqual(a, v) }
                 if o.same { return Compare.same(a, v) }
                 if o.caseSensitive { return Compare.strictEqual(a, v) }
                 return Compare.equal(a, v)
@@ -382,7 +387,13 @@ extension Natives {
                     throw I.error("script", "out-of-range", sel)
                 }
                 switch s {
-                case .block(_, let t): try SeriesOps.poke(I, t.buf, i, value)
+                case .block(_, let t):
+                    if t.buf.elementType != nil {
+                        guard let fitted = VectorOps.fit(t.buf, value) else { throw I.error("script", "invalid-arg", value) }
+                        try SeriesOps.poke(I, t.buf, i, fitted)
+                    } else {
+                        try SeriesOps.poke(I, t.buf, i, value)
+                    }
                 case .text(_, let t):
                     guard case .char(let c) = value else { throw I.error("script", "invalid-arg", value) }
                     try SeriesOps.pokeChar(I, t.buf, i, c)
@@ -591,6 +602,8 @@ extension Natives {
                 if case .datatype(let t) = value { return ts.contains(t) ? .logic(true) : .none }
                 return .none
             default:
+                // a vector only holds its element type: nothing else is ever found in it
+                if case .vector(let vs) = v, value.type != vs.buf.elementType { return .none }
                 let s = try I.needSeries(v)
                 var o = try findOptions(I, b, s)
                 o.match = I.on(b, 15)
@@ -610,6 +623,7 @@ extension Natives {
                 let i = c.find(w.sym)
                 return i >= 0 ? c.values[Int(i)] : .none
             default:
+                if case .vector(let vs) = v, value.type != vs.buf.elementType { return .none }
                 let s = try I.needSeries(v)
                 let o = try findOptions(I, b, s)
                 guard let (i, n) = I.findIn(s, value, o) else { return .none }
@@ -652,6 +666,8 @@ extension Natives {
             let v = I.stack[b]
             switch v {
             case .pair(let x, let y): return .pair(y, x)
+            case .point2D(let x, let y): return .point2D(y, x)
+            case .point3D(let x, let y, let z): return .point3D(z, y, x)
             case .tuple(let t):
                 var bytes = t.bytes
                 var n = bytes.count

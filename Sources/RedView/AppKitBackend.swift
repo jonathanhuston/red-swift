@@ -244,6 +244,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         style.alignment = a.align ?? defaultAlign
         var attrs: [NSAttributedString.Key: Any] = [.font: a.font, .paragraphStyle: style]
         attrs[.foregroundColor] = a.color ?? NSColor.black
+        if case .object(let f) = Face.get(face, "font") { attrs.merge(FontSupport.decorations(f)) { _, new in new } }
         return NSAttributedString(string: text(face), attributes: attrs)
     }
 
@@ -310,7 +311,23 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         }
         if case .block(let cmds) = Face.get(face, "draw"), let I = interpreter, let ctx = NSGraphicsContext.current?.cgContext {
             DrawRenderer.render(I, cmds, in: ctx, size: bounds.size)
+        } else if case .object(let actors) = Face.get(face, "actors"), actors.find(Symbols.intern("on-drawing")) >= 0,
+            let ctx = NSGraphicsContext.current?.cgContext
+        {
+            // no draw block: the face paints itself from its on-drawing actor, through draw-face
+            let saved = drawing
+            drawing = (face, ctx, bounds.size)
+            _ = send("drawing", face: face)
+            drawing = saved
         }
+    }
+
+    /// The face being painted by an `on-drawing` actor, and where its `draw-face` calls render.
+    var drawing: (face: Context, ctx: CGContext, size: CGSize)?
+
+    func drawFace(_ I: Interpreter, _ face: Context, _ cmds: Series) {
+        guard let d = drawing, d.face === face else { return }
+        DrawRenderer.render(I, cmds, in: d.ctx, size: d.size)
     }
 
     // MARK: Creating views

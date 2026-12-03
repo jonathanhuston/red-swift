@@ -246,7 +246,8 @@ extension Natives {
             var result = Value.none
             let series = I.stack[b + 1]
             switch series {
-            case .block(let s), .paren(let s), .hash(let s), .path(let s), .setPath(let s), .getPath(let s), .litPath(let s):
+            case .block(let s), .paren(let s), .hash(let s), .vector(let s), .path(let s), .setPath(let s), .getPath(let s),
+                .litPath(let s):
                 var i = s.index
                 while i < s.buf.cells.count {
                     for w in words {
@@ -711,6 +712,10 @@ extension Natives {
             let fx = Float(x1)
             let fy = Float(y1)
             return max ? .point2D(Swift.max(fx, x2), Swift.max(fy, y2)) : .point2D(Swift.min(fx, x2), Swift.min(fy, y2))
+        case (.point3D(let x1, let y1, let z1), .point3D(let x2, let y2, let z2)):
+            return max
+                ? .point3D(Swift.max(x1, x2), Swift.max(y1, y2), Swift.max(z1, z2))
+                : .point3D(Swift.min(x1, x2), Swift.min(y1, y2), Swift.min(z1, z2))
         default:
             guard let c = Compare.order(a, b) else { throw I.error("script", "invalid-compare", a, b) }
             if max { return c >= 0 ? a : b }

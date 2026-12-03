@@ -11,6 +11,12 @@ extension Interpreter {
 
     public func boot() {
         Molder.errorFormatter = { [unowned self] e in self.formError(e) }
+        // (weak: these outlive an interpreter that a test has let go of)
+        Molder.moneyDigits = { [weak self] in
+            if case .integer(let n)? = self?.systemValue(["options", "money-digits"]) { return Int(n) }
+            return 2
+        }
+        MoneyOps.currencyKnown = { [weak self] code in self?.currencyKnown(code) ?? true }
         for t in TypeID.userTypes { setGlobal(t.name, .datatype(t)) }
         setGlobal("none", .none)
         setGlobal("true", .logic(true))
@@ -204,6 +210,26 @@ extension Interpreter {
     private static let interpretedCallers: Set<String> = ["do", "do-safe"]
 
     /// Flags the bodies of functions defined in vendored code as compiled code.
+    /// Whether a currency code is in system/locale/currencies/list.
+    func currencyKnown(_ code: String) -> Bool {
+        // before system/locale is loaded any code passes (the list itself is read then)
+        guard let list = systemValue(["locale", "currencies", "list"])?.anyBlock else { return true }
+        let sym = Symbols.canon(Symbols.intern(code))
+        return list.buf.cells.contains { $0.anyWord.map { Symbols.canon($0.sym) == sym } ?? false }
+    }
+
+    /// A value reached from `system` through object fields, or nil.
+    func systemValue(_ path: [String]) -> Value? {
+        guard var v = try? get(globalWord("system")) else { return nil }
+        for name in path {
+            guard case .object(let c) = v else { return nil }
+            let i = c.find(Symbols.intern(name))
+            guard i >= 0 else { return nil }
+            v = c.values[Int(i)]
+        }
+        return v
+    }
+
     func markCompiledBodies(_ buf: BlockBuffer) {
         let cells = buf.cells
         for (i, cell) in cells.enumerated() {

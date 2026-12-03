@@ -164,6 +164,7 @@ extension Natives {
             case .integer(let i): return .logic(i & 1 == 0)
             case .char(let c): return .logic(c & 1 == 0)
             case .float(let f), .percent(let f), .time(let f): return .logic(Int64(f.rounded(.towardZero)) & 1 == 0)
+            case .money(let m): return .logic((m.magnitude / MoneyObject.scale) % 2 == 0)
             default: throw I.error("script", "invalid-arg", I.stack[b])
             }
         }
@@ -172,6 +173,7 @@ extension Natives {
             case .integer(let i): return .logic(i & 1 != 0)
             case .char(let c): return .logic(c & 1 != 0)
             case .float(let f), .percent(let f), .time(let f): return .logic(Int64(f.rounded(.towardZero)) & 1 != 0)
+            case .money(let m): return .logic((m.magnitude / MoneyObject.scale) % 2 != 0)
             default: throw I.error("script", "invalid-arg", I.stack[b])
             }
         }
@@ -204,6 +206,8 @@ extension Natives {
                     return .binary(Bin(BinaryBuffer(out)))
                 case (.bitset(let x), .bitset(let y)):
                     return .bitset(BitsetOps.combine(x, y, name == "and~" ? .and : (name == "or~" ? .or : .xor)))
+                case (.vector(let v), _):
+                    return try VectorOps.math(I, name == "and~" ? .and : (name == "or~" ? .or : .xor), v, I.stack[b + 1])
                 case (.typeset(let x), .typeset(let y)):
                     let bits = UInt64(bitPattern: Int64(intOp(Int32(truncatingIfNeeded: x.bits), Int32(truncatingIfNeeded: y.bits))))
                     _ = bits
@@ -247,6 +251,7 @@ extension Natives {
             if I.on(b, 6) { mode = 4 }  // floor
             if I.on(b, 7) { mode = 5 }  // ceiling
             if I.on(b, 8) { mode = 6 }  // half-ceiling
+            if case .money(let m) = v { return try MoneyOps.round(I, m, scale: I.on(b, 1) ? I.stack[b + 2] : nil, mode: mode) }
             func r(_ x: Double) -> Double {
                 switch mode {
                 case 1: return x.rounded(.toNearestOrEven)
@@ -262,6 +267,11 @@ extension Natives {
             }
             var scale = 1.0
             var scaleIsFloat = false
+            if I.on(b, 1), case .point2D(let x, let y) = v, case .point2D(let sx, let sy) = I.stack[b + 2] {
+                // a point scale rounds each coordinate to its own step
+                func step(_ n: Float, _ s: Float) -> Float { s == 0 ? n : Float(r(Double(n) / Double(Swift.abs(s))) * Double(Swift.abs(s))) }
+                return .point2D(step(x, sx), step(y, sy))
+            }
             if I.on(b, 1) {
                 guard let s = Numeric.double(I.stack[b + 2]) else { throw I.error("script", "invalid-arg", I.stack[b + 2]) }
                 if s == 0 { return v }  // a zero scale leaves the value as it is
@@ -290,6 +300,8 @@ extension Natives {
                 return .pair(Int32(clamping: safeInt(apply(Double(x)))), Int32(clamping: safeInt(apply(Double(y)))))
             case .point2D(let x, let y):
                 return .point2D(Float(apply(Double(x))), Float(apply(Double(y))))
+            case .point3D(let x, let y, let z):
+                return .point3D(Float(apply(Double(x))), Float(apply(Double(y))), Float(apply(Double(z))))
             default:
                 throw I.error("script", "invalid-arg", v)
             }
@@ -415,6 +427,12 @@ extension Natives {
                 let r = Int32(I.rng.below(UInt64(Swift.abs(Int64(n))))) + 1
                 return .integer(n < 0 ? -r : r)
             case .float(let f): return .float(I.rng.unit() * f)
+            case .money(let m):
+                if m.units == 0 { return v }
+                // uniform over the amount's 1/100000 units
+                let span = UInt64(Swift.min(m.magnitude, Int128(UInt64.max - 1)))
+                let r = Int128(I.rng.below(span + 1))
+                return .money(MoneyObject(units: m.units < 0 ? -r : r, currency: m.currency))
             case .percent(let f): return .percent(I.rng.unit() * f)
             case .time(let t): return .time((I.rng.unit() * t).rounded(.down))
             case .char(let c): return .char(c == 0 ? 0 : UInt32(I.rng.below(UInt64(c))) + 1)

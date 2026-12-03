@@ -15,15 +15,18 @@ public enum SeriesOps {
     }
 
     public static func insert(
-        _ I: Interpreter, _ buf: BlockBuffer, at i: Int, _ values: ContiguousArray<Value>, action: String = "insert"
+        _ I: Interpreter, _ buf: BlockBuffer, at i: Int, _ values: ContiguousArray<Value>, action: String = "insert",
+        new original: Value? = nil
     ) throws(Signal) {
         if values.isEmpty { return }
         let owned = buf.owner != nil
         let done = action == "append" ? "appended" : "inserted"
+        // as upstream, the owner is handed the value that was given to the action
+        let newValue = original ?? .block(Series(BlockBuffer(values)))
         if owned {
             try I.deepChange(
                 buf.owner!, buf.ownerWord, target: .block(Series(buf)), action: action,
-                new: .block(Series(BlockBuffer(values))), index: i, part: values.count)
+                new: newValue, index: i, part: values.count)
         }
         if i >= buf.cells.count {
             buf.cells.append(contentsOf: values)
@@ -37,7 +40,7 @@ public enum SeriesOps {
         if owned {
             try I.deepChange(
                 buf.owner!, buf.ownerWord, target: .block(Series(buf)), action: done,
-                new: .block(Series(BlockBuffer(values))), index: i, part: values.count)
+                new: newValue, index: i, part: values.count)
         }
     }
 

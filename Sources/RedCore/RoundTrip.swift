@@ -3,6 +3,10 @@
 public enum RoundTrip {
     /// Returns nil when the text round-trips, otherwise a description of the problem.
     public static func check(_ text: String) -> String? {
+        // money is molded with all five fractional digits here, so nothing is lost on the way back
+        let savedDigits = Molder.moneyDigits
+        Molder.moneyDigits = { 5 }
+        defer { Molder.moneyDigits = savedDigits }
         let first: BlockBuffer
         do {
             first = try Lexer.load(text)

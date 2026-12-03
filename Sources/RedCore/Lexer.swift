@@ -251,7 +251,9 @@ public final class Lexer {
                 from += 1
             }
             guard stop - from == 3 else { throw fail(.money, at: start) }
-            return try scanMoney(start: start, currency: string(src, from, stop).uppercased(), negative: negative)
+            let code = string(src, from, stop).uppercased()
+            if let known = MoneyOps.currencyKnown, !known(code) { throw fail(.money, at: start) }
+            return try scanMoney(start: start, currency: code, negative: negative)
         case ",", "%":
             throw fail(kind, at: start)
         default:
@@ -806,13 +808,19 @@ public final class Lexer {
         var frac = ""
         guard isDigit(cur) else { throw fail(.money, at: start) }
         while isDigit(cur) || cur == "'" {
-            if cur != "'" { whole.unicodeScalars.append(Unicode.Scalar(cur)!) }
+            if cur == "'" {
+                // a separator sits between two digits
+                guard pos + 1 < src.count, isDigit(src[pos + 1]) else { throw fail(.money, at: start) }
+            } else {
+                whole.unicodeScalars.append(Unicode.Scalar(cur)!)
+            }
             pos += 1
         }
         if cur == "." || cur == "," {
             pos += 1
-            while isDigit(cur) || cur == "'" {
-                if cur != "'" { frac.unicodeScalars.append(Unicode.Scalar(cur)!) }
+            guard isDigit(cur) else { throw fail(.money, at: start) }
+            while isDigit(cur) {
+                frac.unicodeScalars.append(Unicode.Scalar(cur)!)
                 pos += 1
             }
         }

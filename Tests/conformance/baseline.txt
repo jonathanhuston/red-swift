@@ -20,7 +20,7 @@ tuple-test.red 99.9
 pair-test.red 94.6
 time-test.red 96.6
 float-test.red 96.1
-lexer-test.red 88.1
+lexer-test.red 88.3
 object-test.red 87.6
 binding-test.red 95.9
 parse-test.red 93.5
@@ -29,9 +29,9 @@ words-of-test.red 99.9
 map-test.red 89.4
 bitset-test.red 95.3
 system-test.red 79.9
-points-test.red 86.5
+points-test.red 99.9
 make-test.red 99.9
-path-test.red 91.4
+path-test.red 94.1
 series-test.red 91.5
 append-test.red 89.5
 insert-test.red 95.2
@@ -55,4 +55,9 @@ enbase-test.red 99.9
 decompress-test.red 70.6
 preprocessor-test.red 99.9
 clipboard-test.red 99.9
-vector-test.red 45.2
+vector-test.red 99.9
+image-test.red 99.9
+draw-test.red 99.9
+money-test.red 99.9
+points-test.red 99.9
+pair-test.red 94.6

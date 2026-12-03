@@ -82,7 +82,9 @@ extension Interpreter {
                 guard let v = UInt32(w.name, radix: 16) else { throw badTo(type, spec) }
                 return .integer(Int32(bitPattern: v))
             case .money(let m):
-                return .integer(Int32(clamping: Int(MoneyOps.double(m))))
+                let whole = m.units / MoneyObject.scale
+                guard whole >= Int128(Int32.min), whole <= Int128(Int32.max) else { throw error("script", "type-limit", .datatype(.integer)) }
+                return .integer(Int32(whole))
             default: throw badTo(type, spec)
             }
         case .float, .percent:
@@ -151,6 +153,8 @@ extension Interpreter {
                 chars = [c]
             case .word(let w), .setWord(let w), .getWord(let w), .litWord(let w), .refinement(let w), .issue(let w):
                 chars = scalars(w.name)
+            case .money(let m):
+                chars = scalars(MoneyOps.form(m, all: true, group: true, digits: 5))
             default:
                 chars = scalars(Molder.form(spec))
             }
@@ -226,6 +230,18 @@ extension Interpreter {
             case .string(let s):
                 guard let v = loadOne(s.string), case .pair = v else { throw badTo(type, spec) }
                 return v
+            default: throw badTo(type, spec)
+            }
+        case .point3D:
+            switch spec {
+            case .point3D: return spec
+            case .integer(let i): return .point3D(Float(i), Float(i), Float(i))
+            case .float(let f): return .point3D(Float(f), Float(f), Float(f))
+            case .block(let blk):
+                guard blk.length == 3, let x = Numeric.double(blk.buf.cells[blk.head]),
+                    let y = Numeric.double(blk.buf.cells[blk.head + 1]), let z = Numeric.double(blk.buf.cells[blk.head + 2])
+                else { throw badTo(type, spec) }
+                return .point3D(Float(x), Float(y), Float(z))
             default: throw badTo(type, spec)
             }
         case .point2D:
@@ -394,6 +410,16 @@ extension Interpreter {
                 return .object(try makeObject(spec: Series(out), proto: nil))
             }
             throw badTo(type, spec)
+        case .money:
+            switch spec {
+            case .money: return spec
+            case .integer(let n): return .money(MoneyObject(units: Int128(n) * MoneyObject.scale, currency: ""))
+            case .float(let f): return .money(MoneyObject(units: try MoneyOps.fromFloat(self, f, strict: true), currency: ""))
+            case .string(let s), .file(let s), .url(let s), .tag(let s), .email(let s), .ref(let s):
+                guard let m = MoneyOps.parse(s.string, dollar: false, known: { self.currencyKnown($0) }) else { throw badTo(type, spec) }
+                return .money(m)
+            default: throw badTo(type, spec)
+            }
         default:
             if let hook = toHook, let v = try hook(self, type, spec) { return v }
             throw badTo(type, spec)
@@ -421,8 +447,8 @@ extension Interpreter {
             }
             guard [.integer, .float, .percent, .char].contains(buf.elementType!) else { throw badMake(.vector, spec) }
             for c in cells {
-                guard c.type == buf.elementType else { throw badMake(.vector, spec) }
-                buf.cells.append(c)
+                guard let fitted = VectorOps.fit(buf, c) else { throw badMake(.vector, spec) }
+                buf.cells.append(fitted)
             }
         }
         switch spec {
@@ -455,8 +481,8 @@ extension Interpreter {
                     case .integer(let n): buf.cells = ContiguousArray(repeating: zero(typed), count: Swift.max(0, Int(n)))
                     case .block(let values):
                         for c in values.buf.cells[values.head...] {
-                            guard c.type == typed else { throw badMake(.vector, spec) }
-                            buf.cells.append(c)
+                            guard let fitted = VectorOps.fit(buf, c) else { throw badMake(.vector, spec) }
+                            buf.cells.append(fitted)
                         }
                     default: throw badMake(.vector, spec)
                     }
@@ -544,6 +570,42 @@ extension Interpreter {
         }
         guard case .datatype(let type) = typeArg else { return .none }
         switch type {
+        case .money:
+            switch spec {
+            case .word(let w):
+                let code = w.name.uppercased()
+                guard currencyKnown(code) else { throw badMake(type, spec) }
+                return .money(MoneyObject(units: 0, currency: code))
+            case .block(let b):
+                // [currency] integral [fraction]
+                var cells = Array(b.buf.cells[b.head...])
+                guard cells.count >= 1, cells.count <= 3 else { throw badMake(type, spec) }
+                var currency = ""
+                if case .word(let w) = cells[0] {
+                    currency = w.name.uppercased()
+                    guard currencyKnown(currency) else { throw badMake(type, spec) }
+                    cells.removeFirst()
+                }
+                guard let first = cells.first else { throw badMake(type, spec) }
+                var units: Int128
+                switch first {
+                case .integer(let n): units = Int128(n) * MoneyObject.scale
+                case .float(let f):
+                    units = try MoneyOps.fromFloat(self, f, strict: true)
+                    guard cells.count == 1 else { throw badMake(type, spec) }
+                default: throw badMake(type, spec)
+                }
+                if cells.count == 2 {
+                    guard case .integer(let frac) = cells[1], frac >= 0, frac <= 99999 else { throw badMake(type, spec) }
+                    var negative = units < 0
+                    if case .integer(let n) = first { negative = n < 0 }
+                    units += negative ? -Int128(frac) : Int128(frac)
+                } else if cells.count > 2 {
+                    throw badMake(type, spec)
+                }
+                return .money(MoneyObject(units: units, currency: currency))
+            default: return try to(type, spec)
+            }
         case .object:
             switch spec {
             case .block(let b): return .object(try makeObject(spec: SeriesOps.copySeries(b), proto: nil))

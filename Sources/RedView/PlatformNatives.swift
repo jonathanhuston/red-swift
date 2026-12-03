@@ -158,7 +158,17 @@ public enum ViewBoot {
             if case .image(let img, _) = I.stack[b] { ImageRenderer.draw(ops, onto: img) }
             return .unset
         }
-        routine("draw-face") { (_: Interpreter, _: Int) throws(Signal) -> Value in .unset }
+        routine("draw-face") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            guard case .object(let face) = I.stack[b], case .block(let cmds) = I.stack[b + 1] else { return .unset }
+            if let appKit = backend as? AppKitBackend {
+                appKit.drawFace(I, face, cmds)
+            } else {
+                // no rendering on the test backend, but the block is still checked
+                var parser = DrawParser(I, cmds)
+                _ = try parser.parse()
+            }
+            return .unset
+        }
         routine("do-event-loop") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             .logic(try backend.doEvents(I, noWait: I.stack[b].isTruthy))
         }

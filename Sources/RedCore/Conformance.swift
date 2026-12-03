@@ -41,7 +41,9 @@ public enum Conformance {
         I.maxDepth = 800
         // GUI test files name their engine in the header: Config: [GUI-engine: 'test]
         let head = String(decoding: data.prefix(1500), as: UTF8.self)
-        if head.contains("Needs:") && head.range(of: "View", options: .caseInsensitive) != nil {
+        // (a few unit files use View without naming it: they look at system/view first)
+        let needsView = head.contains("Needs:") && head.range(of: "View", options: .caseInsensitive) != nil
+        if needsView || data.range(of: Data("system/view".utf8)) != nil {
             let engine = head.contains("GUI-engine: 'test") ? "test" : "native"
             Interpreter.viewBooter?(I, engine)
         }

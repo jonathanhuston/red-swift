@@ -33,11 +33,11 @@ public enum Compare {
         case (.none, .none), (.unset, .unset): return true
         case (.logic(let x), .logic(let y)): return x == y
         case (.pair(let x1, let y1), .pair(let x2, let y2)): return x1 == x2 && y1 == y2
-        case (.point2D(let x1, let y1), .point2D(let x2, let y2)): return x1 == x2 && y1 == y2
+        case (.point2D(let x1, let y1), .point2D(let x2, let y2)): return almostEqual32(x1, x2) && almostEqual32(y1, y2)
         case (.pair(let x1, let y1), .point2D(let x2, let y2)), (.point2D(let x2, let y2), .pair(let x1, let y1)):
             return Float(x1) == x2 && Float(y1) == y2
         case (.point3D(let x1, let y1, let z1), .point3D(let x2, let y2, let z2)):
-            return x1 == x2 && y1 == y2 && z1 == z2
+            return almostEqual32(x1, x2) && almostEqual32(y1, y2) && almostEqual32(z1, z2)
         case (.tuple(let t), .tuple(let u)):
             let n = Swift.max(Int(t.count), Int(u.count))
             for i in 0..<n where (i < Int(t.count) ? t[i] : 0) != (i < Int(u.count) ? u[i] : 0) { return false }
@@ -83,8 +83,8 @@ public enum Compare {
         case (.op(let x), .op(let y)): return x === y
         case (.bitset(let x), .bitset(let y)):
             return x.complemented == y.complemented && trimmed(x.bytes) == trimmed(y.bytes)
-        case (.money(let x), .money(let y)):
-            return x.negative == y.negative && x.whole == y.whole && x.fraction == y.fraction
+        case (.money, .money), (.money, .integer), (.integer, .money), (.money, .float), (.float, .money):
+            return MoneyOps.equal(a, b)
         case (.image(let x, let hx), .image(let y, let hy)):
             // as upstream: same pixel count and same pixels
             return (x === y && hx == hy) || (x.width * x.height == y.width * y.height && x.pixels == y.pixels)
@@ -134,9 +134,21 @@ public enum Compare {
         return true
     }
 
+    /// Single-precision "close enough": within a few representable values of each other.
+    static func almostEqual32(_ a: Float, _ b: Float) -> Bool {
+        if a == b { return true }
+        if a.isNaN || b.isNaN { return false }
+        let x = Int64(Int32(bitPattern: a.bitPattern)), y = Int64(Int32(bitPattern: b.bitPattern))
+        if (x < 0) != (y < 0) { return false }
+        return Swift.abs(x - y) <= 10
+    }
+
     public static func strictEqual(_ a: Value, _ b: Value) -> Bool {
         guard a.type == b.type else { return false }
         switch (a, b) {
+        case (.point2D(let x1, let y1), .point2D(let x2, let y2)): return x1 == x2 && y1 == y2
+        case (.point3D(let x1, let y1, let z1), .point3D(let x2, let y2, let z2)): return x1 == x2 && y1 == y2 && z1 == z2
+        case (.money, .money): return MoneyOps.strictEqual(a, b)
         case (.float(let x), .float(let y)), (.percent(let x), .percent(let y)), (.time(let x), .time(let y)):
             return x == y
         case (.word(let x), .word(let y)), (.setWord(let x), .setWord(let y)), (.getWord(let x), .getWord(let y)),
@@ -160,6 +172,7 @@ public enum Compare {
     public static func same(_ a: Value, _ b: Value) -> Bool {
         guard a.type == b.type else { return false }
         switch (a, b) {
+        case (.money, .money): return MoneyOps.strictEqual(a, b)
         case (.block(let x), .block(let y)), (.paren(let x), .paren(let y)), (.hash(let x), .hash(let y)),
             (.path(let x), .path(let y)), (.setPath(let x), .setPath(let y)), (.getPath(let x), .getPath(let y)),
             (.litPath(let x), .litPath(let y)):
@@ -264,6 +277,8 @@ public enum Compare {
                 let r = y.buf.cells[j]
                 if let c = order(l, r, caseSensitive: caseSensitive) {
                     if c != 0 { return c }
+                } else if l.type == .money && r.type == .money {
+                    return nil  // different currencies cannot be ordered
                 } else if l.type != r.type {
                     return cmp(l.type.rawValue, r.type.rawValue)
                 }
@@ -271,24 +286,20 @@ public enum Compare {
                 j += 1
             }
             return cmp(x.buf.cells.count - i, y.buf.cells.count - j)
-        case (.money(let x), .money(let y)):
-            return cmp(MoneyOps.double(x), MoneyOps.double(y))
+        case (.money, _), (_, .money):
+            return MoneyOps.order(a, b)
+        case (.vector(let x), .vector(let y)):
+            return VectorOps.order(x, y)
         default: return nil
         }
     }
 
     /// Total order used by `sort`: comparable values by value, otherwise by datatype.
     public static func sortOrder(_ a: Value, _ b: Value, caseSensitive: Bool) -> Int {
+        if case .money(let x) = a, case .money(let y) = b { return MoneyOps.sortOrder(x, y) }
         if let c = order(a, b, caseSensitive: caseSensitive) { return c }
         let x = a.type.rawValue
         let y = b.type.rawValue
         return x < y ? -1 : (x > y ? 1 : 0)
-    }
-}
-
-public enum MoneyOps {
-    public static func double(_ m: MoneyObject) -> Double {
-        let v = Double(m.whole + "." + m.fraction) ?? 0
-        return m.negative ? -v : v
     }
 }

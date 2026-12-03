@@ -78,7 +78,11 @@ public enum Numeric {
         case (.point2D(let x, let y), .integer), (.point2D(let x, let y), .float), (.point2D(let x, let y), .percent):
             let n = Float(double(b)!)
             return .point2D(try pointPart(I, op, x, n), try pointPart(I, op, y, n))
-        case (.integer, .point2D(let x, let y)), (.float, .point2D(let x, let y)):
+        case (.integer, .point3D(let x, let y, let z)), (.float, .point3D(let x, let y, let z)), (.percent, .point3D(let x, let y, let z)):
+            if op == .sub || op == .div { throw I.error("script", "not-related", .word(op.word), .datatype(.point3D)) }
+            let n = Float(double(a)!)
+            return .point3D(try pointPart(I, op, x, n), try pointPart(I, op, y, n), try pointPart(I, op, z, n))
+        case (.integer, .point2D(let x, let y)), (.float, .point2D(let x, let y)), (.percent, .point2D(let x, let y)):
             if op == .sub || op == .div { throw I.error("script", "not-related", .word(op.word), .datatype(.point2D)) }
             let n = Float(double(a)!)
             return .point2D(try pointPart(I, op, x, n), try pointPart(I, op, y, n))
@@ -112,6 +116,18 @@ public enum Numeric {
         case (.date(let d), _), (_, .date(let d)):
             _ = d
             return try DateOps.math(I, op, a, b)
+        case (.money, _), (_, .money):
+            return try MoneyOps.math(I, op, a, b)
+        case (.vector(let v), _):
+            let vop: VectorOps.Op
+            switch op {
+            case .add: vop = .add
+            case .sub: vop = .sub
+            case .mul: vop = .mul
+            case .div: vop = .div
+            case .rem: vop = .rem
+            }
+            return try VectorOps.math(I, vop, v, b)
         default:
             if let hook = I.mathHook, let v = try hook(I, op, a, b) { return v }
             throw I.error("script", "invalid-type", .datatype(isNumberLike(a) ? b.type : a.type))
@@ -264,6 +280,7 @@ public enum Numeric {
 
     public static func negate(_ I: Interpreter, _ v: Value) throws(Signal) -> Value {
         switch v {
+        case .money(let m): return .money(MoneyObject(units: -m.units, currency: m.currency))
         case .integer(let i):
             return i == Int32.min ? .float(2147483648.0) : .integer(-i)
         case .float(let f): return .float(-f)
@@ -278,6 +295,7 @@ public enum Numeric {
 
     public static func absolute(_ I: Interpreter, _ v: Value) throws(Signal) -> Value {
         switch v {
+        case .money(let m): return .money(MoneyObject(units: m.magnitude, currency: m.currency))
         case .integer(let i):
             if i == Int32.min { throw I.error("math", "overflow") }
             return .integer(Swift.abs(i))
@@ -286,6 +304,7 @@ public enum Numeric {
         case .time(let t): return .time(Swift.abs(t))
         case .pair(let x, let y): return .pair(Swift.abs(x), Swift.abs(y))
         case .point2D(let x, let y): return .point2D(Swift.abs(x), Swift.abs(y))
+        case .point3D(let x, let y, let z): return .point3D(Swift.abs(x), Swift.abs(y), Swift.abs(z))
         case .char: return v
         default: throw I.error("script", "invalid-type", .datatype(v.type))
         }
@@ -320,6 +339,7 @@ public enum Numeric {
         switch v {
         case .integer(let i): return i == 0
         case .float(let f), .percent(let f), .time(let f): return f == 0
+        case .money(let m): return m.units == 0
         case .char(let c): return c == 0
         case .pair(let x, let y): return x == 0 && y == 0
         case .point2D(let x, let y): return x == 0 && y == 0
@@ -334,6 +354,7 @@ public enum Numeric {
         switch v {
         case .integer(let i): return i < 0 ? -1 : (i > 0 ? 1 : 0)
         case .float(let f), .percent(let f), .time(let f): return f < 0 ? -1 : (f > 0 ? 1 : 0)
+        case .money(let m): return m.units < 0 ? -1 : (m.units > 0 ? 1 : 0)
         default: return nil
         }
     }

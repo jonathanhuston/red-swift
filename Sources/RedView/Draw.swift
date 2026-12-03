@@ -503,6 +503,8 @@ struct DrawState {
     var fill: Paint = .off
     var font: NSFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
     var fontColor: NSColor?
+    /// Underline / strike-through from the font's style.
+    var fontDecorations: [NSAttributedString.Key: Any] = [:]
     /// The transform applied to gradient and pattern pens (set by the 'pen / 'fill-pen forms).
     var penMatrix: CGAffineTransform = .identity
 }
@@ -892,14 +894,16 @@ enum DrawRenderer {
                     if let c = center { ctx.translateBy(x: -c.x, y: -c.y) }
                 }
             case .text(let p, let s):
-                let attrs: [NSAttributedString.Key: Any] = [
+                var attrs: [NSAttributedString.Key: Any] = [
                     .font: state.font, .foregroundColor: state.fontColor ?? penColor(state.pen) ?? NSColor.black,
                 ]
+                attrs.merge(state.fontDecorations) { _, new in new }
                 NSAttributedString(string: s, attributes: attrs).draw(at: p)
             case .textBox(let p, let face):
                 RichText.draw(RichText.build(nil, face, defaultColor: penColor(state.pen)), at: p)
             case .font(let f):
                 state.font = FontSupport.font(f, defaultSize: NSFont.systemFontSize)
+                state.fontDecorations = FontSupport.decorations(f)
                 if case .tuple(let t) = Face.get(f, "color"), t.count >= 3 {
                     state.fontColor = NSColor(srgbRed: CGFloat(t[0]) / 255, green: CGFloat(t[1]) / 255, blue: CGFloat(t[2]) / 255, alpha: 1)
                 }
@@ -991,6 +995,15 @@ enum FontSupport {
         case .block(let b): return b.buf.cells.compactMap { $0.anyWord?.name.lowercased() }
         default: return []
         }
+    }
+
+    /// The text attributes for the `underline` and `strike` styles.
+    static func decorations(_ f: Context) -> [NSAttributedString.Key: Any] {
+        let styles = styles(f)
+        var out: [NSAttributedString.Key: Any] = [:]
+        if styles.contains("underline") { out[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        if styles.contains("strike") { out[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        return out
     }
 
     /// NSFontWeightTrait value of a weight from 100 to 900.

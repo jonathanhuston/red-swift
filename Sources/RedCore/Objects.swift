@@ -71,26 +71,6 @@ public final class OpObject {
     }
 }
 
-/// `money!`: an exact decimal amount with an optional three-letter currency.
-public final class MoneyObject {
-    public var negative: Bool
-    public var currency: String
-    /// Integral digits without leading zeros ("0" for zero).
-    public var whole: String
-    /// Exactly five fractional digits.
-    public var fraction: String
-
-    public init?(negative: Bool, currency: String, whole: String, fraction: String) {
-        var w = String(whole.drop { $0 == "0" })
-        if w.isEmpty { w = "0" }
-        guard w.count <= 17, fraction.count <= 5 else { return nil }
-        self.negative = negative
-        self.currency = currency
-        self.whole = w
-        self.fraction = fraction + String(repeating: "0", count: 5 - fraction.count)
-    }
-}
-
 public final class ImageObject {
     public var width: Int
     public var height: Int

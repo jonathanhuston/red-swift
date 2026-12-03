@@ -50,7 +50,9 @@ enum RichText {
         let para = NSMutableParagraphStyle()
         para.defaultTabInterval = font.advancement(forGlyph: font.glyph(withName: "space")).width * 4
         para.tabStops = []
-        let storage = NSTextStorage(string: text, attributes: [.font: font, .paragraphStyle: para, .foregroundColor: fg])
+        var attrs: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: para, .foregroundColor: fg]
+        if case .object(let f) = Face.get(face, "font") { attrs.merge(FontSupport.decorations(f)) { _, new in new } }
+        let storage = NSTextStorage(string: text, attributes: attrs)
         var size = NSSize(width: 1.0e7, height: 1.0e7)
         switch Face.get(face, "size") {
         case .pair(let w, let h):

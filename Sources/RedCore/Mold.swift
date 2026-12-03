@@ -154,12 +154,11 @@ public enum Molder {
         return out
     }
 
-    public static func formMoney(_ m: MoneyObject) -> String {
-        var out = m.negative ? "-" : ""
-        out += m.currency + "$" + m.whole + "."
-        var frac = m.fraction
-        while frac.count > 2 && frac.hasSuffix("0") { frac.removeLast() }
-        return out + frac
+    /// Reads system/options/money-digits (installed by the interpreter).
+    public static var moneyDigits: (() -> Int)?
+
+    public static func formMoney(_ m: MoneyObject, all: Bool = false, group: Bool = false) -> String {
+        MoneyOps.form(m, all: all, group: group, digits: moneyDigits?() ?? 2)
     }
 }
 
@@ -313,7 +312,7 @@ struct MoldState {
                 moldBlock(s, open: "make vector! [", close: "]", indent: indent, only: false)
             }
         case .money(let m):
-            put(Molder.formMoney(m))
+            put(Molder.formMoney(m, all: opts.all))
         case .image(let img, let head):
             // upstream image/serialize: pixels from the position on, ten to a line
             put("make image! [\(img.width)x\(img.height) #{")
@@ -666,6 +665,8 @@ struct MoldState {
 
     mutating func form(_ v: Value) {
         switch v {
+        case .money(let m):
+            put(Molder.formMoney(m, group: true))
         case .unset:
             break
         case .char(let c):
