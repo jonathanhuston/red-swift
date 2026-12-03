@@ -4,3 +4,5 @@
 *.xcodeproj
 .superpowers/
 /out/
+# the file macOS adds for a custom folder icon (its name ends in a carriage return)
+Icon
