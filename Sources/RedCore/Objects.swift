@@ -34,22 +34,30 @@ public final class FunctionObject {
     public var spec: Series
     public var body: Series
     public var ctx: Context
-    public init(spec: Series, body: Series, ctx: Context) {
+    public var call: CallSpec
+    public var name: Sym = -1
+    public init(spec: Series, body: Series, ctx: Context, call: CallSpec) {
         self.spec = spec
         self.body = body
         self.ctx = ctx
+        self.call = call
     }
 }
+
+public typealias NativeFn = (Interpreter, Int) throws(Signal) -> Value
 
 /// `native!` or `action!`: a function implemented in Swift.
 public final class NativeObject {
     public var name: Sym
     public var spec: Series
     public var isAction: Bool
-    public init(name: Sym, spec: Series, isAction: Bool) {
+    public var call: CallSpec
+    public var fn: NativeFn?
+    public init(name: Sym, spec: Series, isAction: Bool, call: CallSpec) {
         self.name = name
         self.spec = spec
         self.isAction = isAction
+        self.call = call
     }
 }
 

@@ -1,0 +1,166 @@
+if: cond then-blk
+make: type spec
+unless: cond then-blk
+either: cond true-blk false-blk
+any: conds
+all: conds
+while: cond body
+until: body
+loop: count body
+repeat: word value body [word:lit]
+forever: body
+foreach: word series body [word:lit]
+forall: word body [word:lit]
+remove-each: word data body [word:lit]
+func: spec body
+function: spec body
+does: body
+has: vars body
+switch: value cases /default case
+case: cases /all
+do: value /expand /args arg /next position /trace callback
+reduce: value /into out
+compose: value /deep /only /into out
+get: word /any /case
+return: value
+set: word value /any /case /only /some
+print: value
+prin: value
+equal?: value1 value2
+not-equal?: value1 value2
+strict-equal?: value1 value2
+lesser?: value1 value2
+greater?: value1 value2
+lesser-or-equal?: value1 value2
+greater-or-equal?: value1 value2
+same?: value1 value2
+not: value
+type?: value /word
+stats: /show /info
+bind: word context /copy
+in: object word
+parse: input rules /case /part length /trace callback
+union: set1 set2 /case /skip size
+unique: set /case /skip size
+intersect: set1 set2 /case /skip size
+difference: set1 set2 /case /skip size
+exclude: set1 set2 /case /skip size
+complement?: bits
+dehex: value
+enhex: value
+negative?: number
+positive?: number
+max: value1 value2
+min: value1 value2
+shift: data bits /left /logical
+to-hex: value /size length
+sine: angle /radians
+cosine: angle /radians
+tangent: angle /radians
+arcsine: sine /radians
+arccosine: cosine /radians
+arctangent: tangent /radians
+arctangent2: y x /radians
+NaN?: value
+zero?: value
+log-2: value
+log-10: value
+log-e: value
+exp: value
+square-root: value
+construct: block /with object /only
+value?: value
+try: block /all /keep
+uppercase: string /part limit
+lowercase: string /part limit
+as-pair: x y
+as-point2D: x y
+as-point3D: x y z
+as-money: currency amount
+break: /return value
+continue: 
+exit: 
+throw: value /name word
+catch: block /name word
+extend: obj spec /case
+debase: value /base base-value
+enbase: value /base base-value
+to-local-file: path /full
+wait: value /all
+checksum: data method /with spec
+unset: word
+new-line: position value /all /skip size
+new-line?: position
+context?: word
+set-env: var value
+get-env: var
+list-env: 
+now: /year /month /day /time /zone /date /weekday /yearday /precise /utc
+sign?: number
+as: type spec
+call: cmd /wait /show /console /shell /input in /output out /error err
+size?: file
+browse: url
+compress: data method /level lvl
+decompress: data method /size sz
+recycle: /on /off
+transcode: src /next /one /prescan /scan /part length /into dst /trace callback
+apply: func args /all /safer
+random: value /seed /secure /only
+reflect: value field
+to: type spec
+form: value /part limit
+mold: value /only /all /flat /part limit
+modify: target field value /case
+absolute: value
+add: value1 value2
+divide: value1 value2
+multiply: value1 value2
+negate: number
+power: number exponent
+remainder: value1 value2
+round: n /to scale /even /down /half-down /floor /ceiling /half-ceiling
+subtract: value1 value2
+even?: number
+odd?: number
+and~: value1 value2
+complement: value
+or~: value1 value2
+xor~: value1 value2
+append: series value /part length /only /dup count
+at: series index
+back: series
+change: series value /part range /only /dup count
+clear: series
+copy: value /part length /deep /types kind
+find: series value /part length /only /case /same /any /with wild /skip size /last /reverse /tail /match
+head: series
+head?: series
+index?: series
+insert: series value /part length /only /dup count
+length?: series
+move: origin target /part length
+next: series
+pick: series index
+poke: series index value
+put: series key value /case
+remove: series /part length /key key-arg
+reverse: series /part length /skip size
+select: series value /part length /only /case /same /any /with wild /skip size /last /reverse
+sort: series /case /skip size /compare comparator /part length /all /reverse /stable
+skip: series offset
+swap: series1 series2
+tail: series
+tail?: series
+take: series /part length /deep /last
+trim: series /head /tail /auto /lines /all /with str
+create: port
+close: port
+delete: file
+open: port /new /read /write /seek /allow access
+open?: port
+query: target
+read: source /part length /seek index /binary /lines /info /as encoding
+rename: from to
+update: port
+write: destination data /binary /lines /info /append /part length /seek index /allow access /as encoding

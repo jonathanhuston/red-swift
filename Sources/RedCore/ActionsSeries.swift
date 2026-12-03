@@ -1,0 +1,738 @@
+/// Series actions: navigation, pick/poke, append/insert/change, copy, remove/take/clear,
+/// find/select, and the in-place rearrangers.
+extension Interpreter {
+    func needSeries(_ v: Value) throws(Signal) -> SeriesRef {
+        guard let s = SeriesRef(v) else { throw error("script", "invalid-arg", v) }
+        return s
+    }
+
+    /// Inserts `value` into the series at buffer position `at`; returns how many elements went in.
+    @discardableResult
+    func insertValue(
+        _ s: SeriesRef, at: Int, _ value: Value, part: Value?, only: Bool, dup: Int?, action: String
+    ) throws(Signal) -> Int {
+        let times = dup ?? 1
+        if times <= 0 { return 0 }
+        switch s {
+        case .block(_, let target):
+            var items = ContiguousArray<Value>()
+            var spliced = false
+            if !only {
+                switch value {
+                case .block(let v), .paren(let v), .hash(let v):
+                    spliced = true
+                    var n = v.length
+                    if let part { n = Swift.max(0, Swift.min(n, try partCount(SeriesRef(value)!, part))) }
+                    items = ContiguousArray(v.buf.cells[v.head..<(v.head + n)])
+                default: break
+                }
+            }
+            if !spliced { items = [value] }
+            if times > 1 {
+                let one = items
+                for _ in 1..<times { items.append(contentsOf: one) }
+            }
+            try SeriesOps.insert(self, target.buf, at: at, items, action: action)
+            return items.count
+        case .text(let type, let target):
+            var chars = textOf(value, for: type)
+            if let part, SeriesRef(value) != nil {
+                let n = Swift.max(0, Swift.min(chars.count, try partCount(SeriesRef(value)!, part)))
+                chars = ContiguousArray(chars[0..<n])
+            }
+            if times > 1 {
+                let one = chars
+                for _ in 1..<times { chars.append(contentsOf: one) }
+            }
+            try SeriesOps.insertText(self, target.buf, at: at, chars, action: action)
+            return chars.count
+        case .bin(let target):
+            var bytes = try bytesOf(value)
+            if let part, case .integer(let n) = part { bytes = ContiguousArray(bytes.prefix(Swift.max(0, Int(n)))) }
+            if times > 1 {
+                let one = bytes
+                for _ in 1..<times { bytes.append(contentsOf: one) }
+            }
+            let i = Swift.min(at, target.buf.bytes.count)
+            target.buf.bytes.insert(contentsOf: bytes, at: i)
+            return bytes.count
+        }
+    }
+
+    func removeRange(_ s: SeriesRef, at: Int, count: Int, action: String = "remove") throws(Signal) {
+        if count <= 0 { return }
+        switch s {
+        case .block(_, let t): try SeriesOps.remove(self, t.buf, at: at, count: count, action: action)
+        case .text(_, let t): try SeriesOps.removeText(self, t.buf, at: at, count: count, action: action)
+        case .bin(let t):
+            let n = Swift.min(count, t.buf.bytes.count - at)
+            if n > 0 { t.buf.bytes.removeSubrange(at..<(at + n)) }
+        }
+    }
+
+    /// A new series holding `count` elements of `s` starting at buffer position `from`.
+    func copyRange(_ s: SeriesRef, from: Int, count: Int, deep: Bool) -> Value {
+        let lo = Swift.max(0, Swift.min(from, s.count))
+        let n = Swift.max(0, Swift.min(count, s.count - lo))
+        switch s {
+        case .block(let t, let src):
+            return Value.list(t, Series(SeriesOps.copy(src.buf, from: lo, count: n, deep: deep)))
+        case .text(let t, let src):
+            return Value.text(t, Str(StringBuffer(ContiguousArray(src.buf.s[lo..<(lo + n)]))))
+        case .bin(let src):
+            return .binary(Bin(BinaryBuffer(ContiguousArray(src.buf.bytes[lo..<(lo + n)]))))
+        }
+    }
+
+    // MARK: Finding
+
+    struct FindOptions {
+        var part: Int?
+        var only = false
+        var caseSensitive = false
+        var same = false
+        var skip = 1
+        var last = false
+        var reverse = false
+        var match = false
+    }
+
+    /// Length of the match of `value` at buffer position `i`, or nil.
+    private func matchLength(_ s: SeriesRef, _ i: Int, _ value: Value, _ o: FindOptions, limit: Int) -> Int? {
+        switch s {
+        case .block(_, let b):
+            let cells = b.buf.cells
+            guard i < limit else { return nil }
+            func eq(_ a: Value, _ v: Value) -> Bool {
+                if o.same { return Compare.same(a, v) }
+                if o.caseSensitive { return Compare.strictEqual(a, v) }
+                return Compare.equal(a, v)
+            }
+            if !o.only {
+                switch value {
+                case .datatype(let t):
+                    if cells[i].type == t { return 1 }
+                    if case .datatype(let u) = cells[i], u == t { return 1 }
+                    return nil
+                case .typeset(let ts):
+                    return ts.contains(cells[i].type) ? 1 : nil
+                case .block(let v), .paren(let v), .hash(let v), .path(let v), .setPath(let v), .getPath(let v), .litPath(let v):
+                    let n = v.length
+                    if n == 0 || i + n > limit { return nil }
+                    for k in 0..<n where !eq(cells[i + k], v.buf.cells[v.head + k]) { return nil }
+                    return n
+                default: break
+                }
+            }
+            return eq(cells[i], value) ? 1 : nil
+        case .text(let type, let t):
+            let chars = t.buf.s
+            guard i < limit else { return nil }
+            @inline(__always) func fold(_ c: UInt32) -> UInt32 { o.caseSensitive ? c : Compare.foldCase(c) }
+            switch value {
+            case .char(let c):
+                return fold(chars[i]) == fold(c) ? 1 : nil
+            case .bitset(let bs):
+                return BitsetOps.contains(bs, chars[i]) ? 1 : nil
+            default:
+                let needle: ContiguousArray<UInt32>
+                if let v = value.anyString {
+                    if case .tag = value, type != .tag {
+                        needle = scalars(Molder.mold(value))
+                    } else {
+                        needle = ContiguousArray(v.buf.s[v.head...])
+                    }
+                } else {
+                    needle = scalars(Molder.form(value))
+                }
+                let n = needle.count
+                if n == 0 || i + n > limit { return nil }
+                for k in 0..<n where fold(chars[i + k]) != fold(needle[k]) { return nil }
+                return n
+            }
+        case .bin(let t):
+            let bytes = t.buf.bytes
+            guard i < limit else { return nil }
+            switch value {
+            case .integer(let v): return bytes[i] == UInt8(truncatingIfNeeded: v) ? 1 : nil
+            case .char(let c): return UInt32(bytes[i]) == c ? 1 : nil
+            case .bitset(let bs): return BitsetOps.contains(bs, UInt32(bytes[i])) ? 1 : nil
+            default:
+                guard let needle = try? bytesOf(value), !needle.isEmpty, i + needle.count <= limit else { return nil }
+                for k in 0..<needle.count where bytes[i + k] != needle[k] { return nil }
+                return needle.count
+            }
+        }
+    }
+
+    /// Buffer position and length of the first match, honouring the search options.
+    func findIn(_ s: SeriesRef, _ value: Value, _ o: FindOptions) -> (Int, Int)? {
+        let start = s.index
+        var limit = s.count
+        if let p = o.part { limit = Swift.max(start, Swift.min(limit, start + p)) }
+        let step = Swift.max(1, o.skip)
+        if o.match { return matchLength(s, start, value, o, limit: limit).map { (start, $0) } }
+        if o.reverse {
+            var i = start - step
+            while i >= 0 {
+                if let n = matchLength(s, i, value, o, limit: s.count) { return (i, n) }
+                i -= step
+            }
+            return nil
+        }
+        if o.last {
+            var i = start + ((limit - start - 1) / step) * step
+            while i >= start {
+                if let n = matchLength(s, i, value, o, limit: limit) { return (i, n) }
+                i -= step
+            }
+            return nil
+        }
+        var i = start
+        while i < limit {
+            if let n = matchLength(s, i, value, o, limit: limit) { return (i, n) }
+            i += step
+        }
+        return nil
+    }
+
+    // MARK: Sorting
+
+    func sortValues(
+        _ items: inout [Value], caseSensitive: Bool, reverse: Bool, comparator: Value?, skip: Int, all: Bool
+    ) throws(Signal) {
+        // records of `skip` elements are sorted as units, keyed on their first element
+        var records: [[Value]] = []
+        var i = 0
+        while i < items.count {
+            records.append(Array(items[i..<Swift.min(i + skip, items.count)]))
+            i += skip
+        }
+        var failure: Signal?
+        var keyOffset = 0
+        var fn: Value?
+        if let comparator {
+            switch comparator {
+            case .integer(let n): keyOffset = Swift.max(0, Int(n) - 1)
+            case .function, .native: fn = comparator
+            default: break
+            }
+        }
+        // a nested function (not a closure) so the do/catch keeps the typed error
+        func userOrder(_ fn: Value, _ x: Value, _ y: Value) -> Bool {
+            do {
+                let r = try apply(fn, [x, y])
+                var before: Bool
+                switch r {
+                case .logic(let l): before = l
+                case .integer(let n): before = n > 0
+                case .float(let f): before = f > 0
+                default: before = r.isTruthy
+                }
+                return reverse ? !before && !Compare.strictEqual(x, y) : before
+            } catch {
+                failure = error
+                return false
+            }
+        }
+        records.sort { a, b in
+            if failure != nil { return false }
+            if let fn {
+                let x: Value = (all && skip > 1) ? .block(a) : a[0]
+                let y: Value = (all && skip > 1) ? .block(b) : b[0]
+                return userOrder(fn, x, y)
+            }
+            let x = keyOffset < a.count ? a[keyOffset] : .none
+            let y = keyOffset < b.count ? b[keyOffset] : .none
+            let c = Compare.sortOrder(x, y, caseSensitive: caseSensitive)
+            return reverse ? c > 0 : c < 0
+        }
+        if let failure { throw failure }
+        items = records.flatMap { $0 }
+    }
+}
+
+extension Natives {
+    static func registerSeries(_ I: Interpreter) {
+        // navigation
+        I.def("head", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in try I.needSeries(I.stack[b]).at(0) }
+        I.def("tail", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let s = try I.needSeries(I.stack[b])
+            return s.at(s.count)
+        }
+        I.def("next", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let s = try I.needSeries(I.stack[b])
+            return s.at(s.index + 1)
+        }
+        I.def("back", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let s = try I.needSeries(I.stack[b])
+            return s.at(s.index - 1)
+        }
+        I.def("skip", "series offset") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let s = try I.needSeries(I.stack[b])
+            guard let n = Numeric.int32(I.stack[b + 1]) else { throw I.error("script", "invalid-arg", I.stack[b + 1]) }
+            return s.at(s.index + Int(n))
+        }
+        I.def("at", "series index") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let s = try I.needSeries(I.stack[b])
+            guard let n = Numeric.int32(I.stack[b + 1]) else { throw I.error("script", "invalid-arg", I.stack[b + 1]) }
+            return s.at(n > 0 ? s.index + Int(n) - 1 : s.index + Int(n))
+        }
+        I.def("head?", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in .logic(try I.needSeries(I.stack[b]).index == 0) }
+        I.def("tail?", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let s = try I.needSeries(I.stack[b])
+            return .logic(s.index >= s.count)
+        }
+        I.def("index?", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if let w = I.stack[b].anyWord {
+                // position of a word in its context (used for face facets)
+                return w.index >= 0 ? .int(Int(w.index) + 1) : .none
+            }
+            return .int(try I.needSeries(I.stack[b]).index + 1)
+        }
+        I.def("length?", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            if let s = SeriesRef(v) { return .int(s.length) }
+            switch v {
+            case .map(let m): return .int(m.keys.count)
+            case .object(let c), .error(let c): return .int(c.count)
+            case .tuple(let t): return .int(Int(t.count))
+            case .bitset(let bs): return .int(bs.bytes.count * 8)
+            case .image(let img): return .int(img.width * img.height)
+            case .none: return .none
+            default: throw I.error("script", "invalid-arg", v)
+            }
+        }
+
+        I.def("pick", "series index") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            var sel = I.stack[b + 1]
+            if case .logic(let l) = sel { sel = .integer(l ? 1 : 2) }
+            if let s = SeriesRef(v) {
+                guard let n = Numeric.int32(sel) else {
+                    return try I.pathGet(v, sel, path: Series(BlockBuffer()))
+                }
+                guard let i = I.position(s.index, Int(n), s.count) else { return .none }
+                return s.element(i)
+            }
+            if case .bitset(let bs) = v {
+                switch sel {
+                case .char(let c): return .logic(BitsetOps.contains(bs, c))
+                case .integer(let n): return .logic(n >= 0 && BitsetOps.contains(bs, UInt32(n)))
+                default: return .logic(false)
+                }
+            }
+            return try I.pathGet(v, sel, path: Series(BlockBuffer([v, sel])))
+        }
+        I.def("poke", "series index value") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            var sel = I.stack[b + 1]
+            let value = I.stack[b + 2]
+            if case .logic(let l) = sel { sel = .integer(l ? 1 : 2) }
+            if let s = SeriesRef(v) {
+                guard let n = Numeric.int32(sel), let i = I.position(s.index, Int(n), s.count) else {
+                    throw I.error("script", "out-of-range", sel)
+                }
+                switch s {
+                case .block(_, let t): try SeriesOps.poke(I, t.buf, i, value)
+                case .text(_, let t):
+                    guard case .char(let c) = value else { throw I.error("script", "invalid-arg", value) }
+                    try SeriesOps.pokeChar(I, t.buf, i, c)
+                case .bin(let t):
+                    guard let byte = Numeric.int32(value) else { throw I.error("script", "invalid-arg", value) }
+                    t.buf.bytes[i] = UInt8(truncatingIfNeeded: byte)
+                }
+                return value
+            }
+            if case .bitset(let bs) = v {
+                BitsetOps.set(bs, sel, on: value.isTruthy)
+                return value
+            }
+            _ = try I.pathSet(v, sel, value, path: Series(BlockBuffer([v, sel])))
+            return value
+        }
+
+        I.def("append", "series value part length only dup count") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let s = try I.needSeries(I.stack[b])
+            let dup: Int? = I.on(b, 5) ? Numeric.int32(I.stack[b + 6]).map { Int($0) } : nil
+            try I.insertValue(
+                s, at: s.count, I.stack[b + 1], part: I.on(b, 2) ? I.stack[b + 3] : nil, only: I.on(b, 4), dup: dup,
+                action: "append")
+            return I.stack[b]
+        }
+        I.def("insert", "series value part length only dup count") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let s = try I.needSeries(I.stack[b])
+            let dup: Int? = I.on(b, 5) ? Numeric.int32(I.stack[b + 6]).map { Int($0) } : nil
+            let n = try I.insertValue(
+                s, at: s.index, I.stack[b + 1], part: I.on(b, 2) ? I.stack[b + 3] : nil, only: I.on(b, 4), dup: dup,
+                action: "insert")
+            return s.at(s.index + n)
+        }
+        I.def("change", "series value part range only dup count") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let s = try I.needSeries(I.stack[b])
+            let dup: Int? = I.on(b, 5) ? Numeric.int32(I.stack[b + 6]).map { Int($0) } : nil
+            // measure what will be written by inserting into a scratch series of the same kind
+            let scratch: SeriesRef
+            switch s {
+            case .block(let t, _): scratch = .block(t, Series(BlockBuffer()))
+            case .text(let t, _): scratch = .text(t, Str(StringBuffer()))
+            case .bin: scratch = .bin(Bin(BinaryBuffer()))
+            }
+            let n = try I.insertValue(scratch, at: 0, I.stack[b + 1], part: nil, only: I.on(b, 4), dup: dup, action: "insert")
+            var replaced = n
+            if I.on(b, 2) { replaced = Swift.max(0, try I.partCount(s, I.stack[b + 3])) }
+            try I.removeRange(s, at: s.index, count: Swift.min(replaced, s.length), action: "remove")
+            try I.insertValue(s, at: s.index, I.stack[b + 1], part: nil, only: I.on(b, 4), dup: dup, action: "insert")
+            return s.at(s.index + n)
+        }
+
+        I.def("copy", "value part length deep types kind") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            let deep = I.on(b, 3)
+            if let s = SeriesRef(v) {
+                var from = s.index
+                var count = s.length
+                if I.on(b, 1) {
+                    let n = try I.partCount(s, I.stack[b + 2])
+                    if n < 0 {
+                        from = Swift.max(0, s.index + n)
+                        count = s.index - from
+                    } else {
+                        count = Swift.min(n, s.length)
+                    }
+                }
+                return I.copyRange(s, from: from, count: count, deep: deep)
+            }
+            switch v {
+            case .object(let c):
+                return .object(try I.makeObject(spec: nil, proto: c))
+            case .error(let c):
+                return .error(try I.makeObject(spec: nil, proto: c))
+            case .map(let m):
+                let out = MapObject()
+                out.keys = m.keys
+                out.values = deep ? ContiguousArray(m.values.map { SeriesOps.deepCopy($0, strings: true) }) : m.values
+                return .map(out)
+            case .bitset(let bs):
+                let out = BitsetObject()
+                out.bytes = bs.bytes
+                out.complemented = bs.complemented
+                return .bitset(out)
+            case .image(let img):
+                let out = ImageObject(width: img.width, height: img.height)
+                out.pixels = img.pixels
+                return .image(out)
+            default:
+                return v
+            }
+        }
+
+        I.def("remove", "series part length key key-arg") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            if case .map(let m) = v {
+                if I.on(b, 3) { I.mapPut(m, I.stack[b + 4], .none) }
+                return v
+            }
+            if case .none = v { return .none }
+            let s = try I.needSeries(v)
+            if I.on(b, 3), case .block(_, let blk) = s {
+                // /key: remove a key and its value
+                var o = Interpreter.FindOptions()
+                o.skip = 2
+                if let (i, _) = I.findIn(s, I.stack[b + 4], o) { try SeriesOps.remove(I, blk.buf, at: i, count: 2) }
+                return v
+            }
+            var n = 1
+            if I.on(b, 1) { n = try I.partCount(s, I.stack[b + 2]) }
+            try I.removeRange(s, at: s.index, count: Swift.min(n, s.length))
+            return v
+        }
+        I.def("take", "series part length deep last") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            if case .none = v { return .none }
+            let s = try I.needSeries(v)
+            let last = I.on(b, 4)
+            if I.on(b, 1) {
+                let n = Swift.max(0, Swift.min(try I.partCount(s, I.stack[b + 2]), s.length))
+                let from = last ? s.count - n : s.index
+                let out = I.copyRange(s, from: from, count: n, deep: I.on(b, 3))
+                try I.removeRange(s, at: from, count: n, action: "take")
+                return out
+            }
+            if s.length <= 0 { return .none }
+            let i = last ? s.count - 1 : s.index
+            let out = s.element(i)
+            try I.removeRange(s, at: i, count: 1, action: "take")
+            return out
+        }
+        I.def("clear", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            switch v {
+            case .none: return .none
+            case .map(let m):
+                m.keys.removeAll()
+                m.values.removeAll()
+                return v
+            case .bitset(let bs):
+                for i in bs.bytes.indices { bs.bytes[i] = 0 }
+                return v
+            default:
+                let s = try I.needSeries(v)
+                try I.removeRange(s, at: s.index, count: s.length, action: "clear")
+                return v
+            }
+        }
+
+        func findOptions(_ I: Interpreter, _ b: Int, _ s: SeriesRef) throws(Signal) -> Interpreter.FindOptions {
+            // find: series value /part length /only /case /same /any /with wild /skip size /last /reverse /tail /match
+            var o = Interpreter.FindOptions()
+            if I.on(b, 2) { o.part = try I.partCount(s, I.stack[b + 3]) }
+            o.only = I.on(b, 4)
+            o.caseSensitive = I.on(b, 5)
+            o.same = I.on(b, 6)
+            if I.on(b, 10), let n = Numeric.int32(I.stack[b + 11]) { o.skip = Int(n) }
+            o.last = I.on(b, 12)
+            o.reverse = I.on(b, 13)
+            return o
+        }
+        I.def("find", "series value part length only case same any with wild skip size last reverse tail match") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            let value = I.stack[b + 1]
+            switch v {
+            case .none: return .none
+            case .map(let m):
+                guard let i = I.mapIndex(m, value, caseSensitive: I.on(b, 5)) else { return .none }
+                if case .setWord(let w) = m.keys[i] { return .word(w) }
+                return m.keys[i]
+            case .object(let c), .error(let c):
+                guard let w = value.anyWord else { return .none }
+                return c.find(w.sym) >= 0 ? .logic(true) : .none
+            case .bitset(let bs):
+                switch value {
+                case .char(let c): return BitsetOps.contains(bs, c) ? .logic(true) : .none
+                case .integer(let n): return (n >= 0 && BitsetOps.contains(bs, UInt32(n))) ? .logic(true) : .none
+                default: return .none
+                }
+            case .typeset(let ts):
+                if case .datatype(let t) = value { return ts.contains(t) ? .logic(true) : .none }
+                return .none
+            default:
+                let s = try I.needSeries(v)
+                var o = try findOptions(I, b, s)
+                o.match = I.on(b, 15)
+                guard let (i, n) = I.findIn(s, value, o) else { return .none }
+                return s.at((I.on(b, 14) || o.match) ? i + n : i)
+            }
+        }
+        I.def("select", "series value part length only case same any with wild skip size last reverse") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            let value = I.stack[b + 1]
+            switch v {
+            case .none: return .none
+            case .map(let m):
+                return I.mapGet(m, value) ?? .none
+            case .object(let c), .error(let c):
+                guard let w = value.anyWord else { return .none }
+                let i = c.find(w.sym)
+                return i >= 0 ? c.values[Int(i)] : .none
+            default:
+                let s = try I.needSeries(v)
+                let o = try findOptions(I, b, s)
+                guard let (i, n) = I.findIn(s, value, o) else { return .none }
+                let k = i + n
+                return k < s.count ? s.element(k) : .none
+            }
+        }
+        I.def("put", "series key value case") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            let key = I.stack[b + 1]
+            let value = I.stack[b + 2]
+            switch v {
+            case .map(let m):
+                I.mapPut(m, key, value, caseSensitive: I.on(b, 3))
+            case .object(let c):
+                guard let w = key.anyWord else { throw I.error("script", "invalid-arg", key) }
+                let i = c.find(w.sym)
+                if i < 0 { throw I.error("script", "invalid-arg", key) }
+                try I.setObjectField(c, Int(i), value, word: Word(w.sym, ctx: c, index: i))
+            default:
+                let s = try I.needSeries(v)
+                guard case .block(_, let blk) = s else { throw I.error("script", "invalid-arg", v) }
+                var o = Interpreter.FindOptions()
+                o.caseSensitive = I.on(b, 3)
+                o.only = true
+                if let (i, n) = I.findIn(s, key, o) {
+                    if i + n < blk.buf.cells.count {
+                        try SeriesOps.poke(I, blk.buf, i + n, value)
+                    } else {
+                        try SeriesOps.insert(I, blk.buf, at: blk.buf.cells.count, [value], action: "append")
+                    }
+                } else {
+                    try SeriesOps.insert(I, blk.buf, at: blk.buf.cells.count, [key, value], action: "append")
+                }
+            }
+            return value
+        }
+
+        I.def("reverse", "series part length skip size") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            switch v {
+            case .pair(let x, let y): return .pair(y, x)
+            case .tuple(let t): return .tuple(Tuple(t.bytes.reversed()))
+            default: break
+            }
+            let s = try I.needSeries(v)
+            var n = s.length
+            if I.on(b, 1) { n = Swift.max(0, Swift.min(n, try I.partCount(s, I.stack[b + 2]))) }
+            let lo = s.index
+            let hi = lo + n
+            switch s {
+            case .block(_, let t):
+                try SeriesOps.rearrange(I, t.buf, action: "reverse", done: "reversed", index: lo, part: n) { () throws(Signal) in
+                    t.buf.cells[lo..<hi].reverse()
+                }
+            case .text(_, let t): t.buf.s[lo..<hi].reverse()
+            case .bin(let t): t.buf.bytes[lo..<hi].reverse()
+            }
+            return v
+        }
+        I.def("swap", "series1 series2") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let a = try I.needSeries(I.stack[b])
+            let c = try I.needSeries(I.stack[b + 1])
+            guard a.length > 0, c.length > 0 else { return I.stack[b] }
+            switch (a, c) {
+            case (.block(_, let x), .block(_, let y)):
+                let tmp = x.buf.cells[x.head]
+                x.buf.cells[x.head] = y.buf.cells[y.head]
+                y.buf.cells[y.head] = tmp
+            case (.text(_, let x), .text(_, let y)):
+                let tmp = x.buf.s[x.head]
+                x.buf.s[x.head] = y.buf.s[y.head]
+                y.buf.s[y.head] = tmp
+            case (.bin(let x), .bin(let y)):
+                let tmp = x.buf.bytes[x.head]
+                x.buf.bytes[x.head] = y.buf.bytes[y.head]
+                y.buf.bytes[y.head] = tmp
+            default:
+                throw I.error("script", "invalid-arg", I.stack[b + 1])
+            }
+            return I.stack[b]
+        }
+        I.def("move", "origin target part length") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let from = try I.needSeries(I.stack[b])
+            let to = try I.needSeries(I.stack[b + 1])
+            var n = 1
+            if I.on(b, 2) { n = try I.partCount(from, I.stack[b + 3]) }
+            n = Swift.max(0, Swift.min(n, from.length))
+            if n == 0 { return I.stack[b] }
+            let moved = I.copyRange(from, from: from.index, count: n, deep: false)
+            var dest = to.index
+            try I.removeRange(from, at: from.index, count: n)
+            if from.sameBuffer(to) && dest > from.index { dest = Swift.max(from.index, dest - n) }
+            try I.insertValue(to, at: Swift.min(dest, to.count), moved, part: nil, only: false, dup: nil, action: "insert")
+            return I.stack[b]
+        }
+        I.def("sort", "series case skip size compare comparator part length all reverse stable") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            let s = try I.needSeries(v)
+            var n = s.length
+            if I.on(b, 6) { n = Swift.max(0, Swift.min(n, try I.partCount(s, I.stack[b + 7]))) }
+            let lo = s.index
+            let hi = lo + n
+            var skip = 1
+            if I.on(b, 2), let k = Numeric.int32(I.stack[b + 3]) { skip = Swift.max(1, Int(k)) }
+            let comparator: Value? = I.on(b, 4) ? I.stack[b + 5] : nil
+            var items: [Value] = []
+            items.reserveCapacity(n)
+            for i in lo..<hi { items.append(s.element(i)) }
+            try I.sortValues(
+                &items, caseSensitive: I.on(b, 1), reverse: I.on(b, 9), comparator: comparator, skip: skip, all: I.on(b, 8))
+            switch s {
+            case .block(_, let t):
+                try SeriesOps.rearrange(I, t.buf, action: "sort", done: "sorted", index: lo, part: n) { () throws(Signal) in
+                    for (k, item) in items.enumerated() where lo + k < t.buf.cells.count { t.buf.cells[lo + k] = item }
+                }
+            case .text(_, let t):
+                for (k, item) in items.enumerated() {
+                    if case .char(let c) = item { t.buf.s[lo + k] = c }
+                }
+            case .bin(let t):
+                for (k, item) in items.enumerated() {
+                    if case .integer(let c) = item { t.buf.bytes[lo + k] = UInt8(truncatingIfNeeded: c) }
+                }
+            }
+            return v
+        }
+        I.def("trim", "series head tail auto lines all with str") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            let v = I.stack[b]
+            let head = I.on(b, 1)
+            let tail = I.on(b, 2)
+            let lines = I.on(b, 4)
+            let all = I.on(b, 5)
+            let with = I.on(b, 6)
+            if let blk = v.anyBlock {
+                // blocks: remove none values
+                var cells = Array(blk.buf.cells[blk.head...])
+                if all || (!head && !tail) && false {
+                    cells.removeAll { $0.isNone }
+                } else {
+                    if head || !tail { while let f = cells.first, f.isNone { cells.removeFirst() } }
+                    if tail || !head { while let l = cells.last, l.isNone { cells.removeLast() } }
+                }
+                blk.buf.cells.replaceSubrange(blk.head..., with: cells)
+                blk.buf.nl = nil
+                return v
+            }
+            guard let str = v.anyString else { throw I.error("script", "invalid-arg", v) }
+            var chars = Array(str.buf.s[str.head...])
+            func isWhite(_ c: UInt32) -> Bool { c == 32 || c == 9 || c == 10 || c == 13 }
+            if with {
+                let remove = Set(I.textOf(I.stack[b + 7], for: .string))
+                chars.removeAll { remove.contains($0) }
+            } else if all {
+                chars.removeAll(where: isWhite)
+            } else if lines {
+                var out: [UInt32] = []
+                var pendingSpace = false
+                for c in chars {
+                    if isWhite(c) {
+                        pendingSpace = !out.isEmpty
+                    } else {
+                        if pendingSpace { out.append(32) }
+                        pendingSpace = false
+                        out.append(c)
+                    }
+                }
+                chars = out
+            } else if head || tail {
+                if head { while let f = chars.first, isWhite(f) { chars.removeFirst() } }
+                if tail { while let l = chars.last, isWhite(l) { chars.removeLast() } }
+            } else {
+                // default: trim both ends of the text and the edges of every line
+                var out: [UInt32] = []
+                var line: [UInt32] = []
+                func flush() {
+                    var l = line
+                    while let f = l.first, f == 32 || f == 9 { l.removeFirst() }
+                    while let e = l.last, e == 32 || e == 9 || e == 13 { l.removeLast() }
+                    out.append(contentsOf: l)
+                }
+                for c in chars {
+                    if c == 10 {
+                        flush()
+                        out.append(10)
+                        line = []
+                    } else {
+                        line.append(c)
+                    }
+                }
+                flush()
+                while let f = out.first, isWhite(f) { out.removeFirst() }
+                while let l = out.last, isWhite(l) { out.removeLast() }
+                chars = out
+            }
+            str.buf.s.replaceSubrange(str.head..., with: chars)
+            return v
+        }
+    }
+}

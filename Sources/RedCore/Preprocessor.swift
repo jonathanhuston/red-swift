@@ -1,0 +1,172 @@
+/// The subset of Red's compile-time directives needed to load the vendored environment files:
+/// `#system` blocks are dropped, routines give way to same-named natives, and `#if`, `#either`,
+/// `#switch` and `#include` are resolved against a fixed build configuration.
+extension Interpreter {
+    static let routineSym = Symbols.intern("routine")
+    static let configSym = Symbols.intern("config")
+
+    /// The build configuration directives see: macOS, native GUI engine, View module present.
+    func configContext() -> Context {
+        if let c = configCtx { return c }
+        let c = Context(kind: .object, capacity: 1)
+        c.add(Interpreter.configSym)
+        let m = MapObject()
+        m.put(.word("OS"), .word("macOS"))
+        m.put(.word("GUI-engine"), .word(guiEngine))
+        m.put(.word("modules"), .block([.word("View")]))
+        m.put(.word("type"), .word("exe"))
+        m.put(.word("gui-console?"), .logic(false))
+        m.put(.word("debug?"), .logic(false))
+        c.values[0] = .map(m)
+        configCtx = c
+        return c
+    }
+
+    private func bindConfig(_ buf: BlockBuffer, _ ctx: Context) {
+        for i in buf.cells.indices {
+            switch buf.cells[i] {
+            case .word(let w):
+                if Symbols.canon(w.sym) == Interpreter.configSym { buf.cells[i] = .word(Word(w.sym, ctx: ctx, index: 0)) }
+            case .block(let s), .paren(let s), .path(let s), .getPath(let s):
+                bindConfig(s.buf, ctx)
+            default: break
+            }
+        }
+    }
+
+    public func preprocess(_ buf: BlockBuffer, file: String) throws(Signal) {
+        bindConfig(buf, configContext())
+        try expand(buf, file: file)
+    }
+
+    private func replace(_ buf: BlockBuffer, _ range: Range<Int>, with cells: ContiguousArray<Value>) {
+        buf.cells.replaceSubrange(range, with: cells)
+        if buf.nl != nil {
+            let lo = Swift.min(range.lowerBound, buf.nl!.count)
+            let hi = Swift.min(range.upperBound, buf.nl!.count)
+            var flags = ContiguousArray(repeating: false, count: cells.count)
+            if !flags.isEmpty { flags[0] = true }
+            buf.nl!.replaceSubrange(lo..<hi, with: flags)
+        }
+    }
+
+    private func isValuePosition(_ buf: BlockBuffer, _ i: Int) -> Bool {
+        if i > 0, case .setWord = buf.cells[i - 1] { return true }
+        return false
+    }
+
+    private func expand(_ buf: BlockBuffer, file: String) throws(Signal) {
+        var i = 0
+        while i < buf.cells.count {
+            switch buf.cells[i] {
+            case .issue(let w):
+                let n = buf.cells.count
+                switch w.name.lowercased() {
+                case "system", "system-global":
+                    if i + 1 < n, case .block = buf.cells[i + 1] {
+                        replace(buf, i..<(i + 2), with: isValuePosition(buf, i) ? [.none] : [])
+                        continue
+                    }
+                case "do":
+                    var j = i + 1
+                    if j < n, case .word(let k) = buf.cells[j], k.name == "keep" { j += 1 }
+                    if j < n, case .block = buf.cells[j] {
+                        replace(buf, i..<(j + 1), with: isValuePosition(buf, i) ? [.none] : [])
+                        continue
+                    }
+                case "if":
+                    var pc = i + 1
+                    let cond = try evalExpr(buf, &pc)
+                    guard pc < buf.cells.count, case .block(let body) = buf.cells[pc] else {
+                        throw error("script", "invalid-arg", buf.cells[i])
+                    }
+                    replace(buf, i..<(pc + 1), with: cond.isTruthy ? ContiguousArray(body.buf.cells) : [])
+                    continue
+                case "either":
+                    var pc = i + 1
+                    let cond = try evalExpr(buf, &pc)
+                    guard pc + 1 < buf.cells.count, case .block(let a) = buf.cells[pc], case .block(let b) = buf.cells[pc + 1]
+                    else { throw error("script", "invalid-arg", buf.cells[i]) }
+                    replace(buf, i..<(pc + 2), with: ContiguousArray((cond.isTruthy ? a : b).buf.cells))
+                    continue
+                case "switch":
+                    var pc = i + 1
+                    let value = try evalExpr(buf, &pc)
+                    guard pc < buf.cells.count, case .block(let cases) = buf.cells[pc] else {
+                        throw error("script", "invalid-arg", buf.cells[i])
+                    }
+                    var chosen = ContiguousArray<Value>()
+                    let c = cases.buf.cells
+                    var k = 0
+                    var matched = false
+                    while k < c.count {
+                        if case .block(let body) = c[k] {
+                            if matched {
+                                chosen = ContiguousArray(body.buf.cells)
+                                break
+                            }
+                        } else if case .issue(let d) = c[k], d.name.lowercased() == "default" {
+                            matched = true
+                        } else if Compare.equal(c[k], value) {
+                            matched = true
+                        }
+                        k += 1
+                    }
+                    replace(buf, i..<(pc + 1), with: chosen)
+                    continue
+                case "include":
+                    if i + 1 < n, case .file(let f) = buf.cells[i + 1] {
+                        let path = resolveInclude(f.string, from: file)
+                        var included = ContiguousArray<Value>()
+                        if !skippedIncludes.contains(path.split(separator: "/").last.map(String.init) ?? path),
+                            let text = VendorLoader.source(path), let inc = try? Lexer(text).scanAll()
+                        {
+                            bind(inc, to: global)
+                            try preprocess(inc, file: path)
+                            var start = 0
+                            if case .word(let h)? = inc.cells.first, h.name.lowercased() == "red", inc.cells.count > 1,
+                                case .block = inc.cells[1]
+                            {
+                                start = 2
+                            }
+                            included = ContiguousArray(inc.cells[start...])
+                        }
+                        replace(buf, i..<(i + 2), with: included)
+                        i += included.count
+                        continue
+                    }
+                default:
+                    break
+                }
+            case .setWord:
+                // name: routine [spec] [body]  ->  dropped; a native of that name takes its place
+                let n = buf.cells.count
+                if i + 3 < n, case .word(let r) = buf.cells[i + 1], Symbols.canon(r.sym) == Interpreter.routineSym,
+                    case .block = buf.cells[i + 2], case .block = buf.cells[i + 3]
+                {
+                    replace(buf, i..<(i + 4), with: [])
+                    continue
+                }
+            case .block(let s), .paren(let s):
+                try expand(s.buf, file: file)
+            default:
+                break
+            }
+            i += 1
+        }
+    }
+
+    /// Path of an included file relative to the file that includes it, with `..` resolved.
+    func resolveInclude(_ target: String, from file: String) -> String {
+        var parts = file.split(separator: "/").map(String.init)
+        if !parts.isEmpty { parts.removeLast() }
+        for seg in target.split(separator: "/") {
+            if seg == ".." {
+                if !parts.isEmpty { parts.removeLast() }
+            } else if seg != "." {
+                parts.append(String(seg))
+            }
+        }
+        return parts.joined(separator: "/")
+    }
+}

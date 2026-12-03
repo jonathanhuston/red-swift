@@ -9,6 +9,20 @@ public final class Context {
     public var values: ContiguousArray<Value> = []
     private var lookup: [Sym: Int32] = [:]
 
+    /// Function contexts: where the current call's slots start on the interpreter stack (-1 when
+    /// the function is not running).
+    public var frameBase = -1
+    /// Object contexts: slot of `on-change*` / `on-deep-change*`, or -1.
+    public var onChange: Int32 = -1
+    public var onDeepChange: Int32 = -1
+    /// Objects made from the same prototype without adding words share a class id.
+    public var classID = 0
+    private static var nextClassID = 1
+    public static func newClassID() -> Int {
+        nextClassID += 1
+        return nextClassID
+    }
+
     public init(kind: Kind, capacity: Int = 0) {
         self.kind = kind
         if capacity > 0 {

@@ -22,7 +22,7 @@ public enum TypeID: UInt8, CaseIterable, Sendable {
 
     /// Datatypes a program can name (excludes the internal placeholders).
     public static let userTypes: [TypeID] = allCases.filter {
-        ![.value, .symbol, .context, .triple, .series, .port].contains($0)
+        ![.value, .symbol, .context, .triple, .series].contains($0)
     }
 
     private static let byName: [String: TypeID] = {

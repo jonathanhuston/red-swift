@@ -1,0 +1,79 @@
+import Foundation
+
+/// What became of a top-level evaluation.
+public enum Outcome {
+    case value(Value)
+    /// The console text of the error.
+    case failed(String)
+    case quit(Int32)
+    case halted
+}
+
+extension Interpreter {
+    /// Evaluates source text at top level, turning every non-local exit into an `Outcome`.
+    public func execute(_ text: String, isScript: Bool = false) -> Outcome {
+        do {
+            return .value(try evaluate(text, isScript: isScript))
+        } catch {
+            return outcome(of: error)
+        }
+    }
+
+    public func evaluate(_ text: String, isScript: Bool) throws(Signal) -> Value {
+        var source = text
+        var from = 0
+        if isScript {
+            // a script starts at its Red [...] header; anything before it is ignored
+            guard let r = Interpreter.headerRange(in: text) else {
+                throw error("syntax", "no-header", .str("script"))
+            }
+            source = String(text[r.lowerBound...])
+            from = 2
+        }
+        let buf = try load(source)
+        return try evalBlock(buf, from)
+    }
+
+    public func outcome(of signal: Signal) -> Outcome {
+        sp = 0
+        depth = 0
+        callNames.removeAll()
+        var s = signal
+        switch s {
+        case .breakLoop, .continueLoop, .returnFn, .exitFn, .thrown: s = strayError(s)
+        default: break
+        }
+        switch s {
+        case .quit: return .quit(quitStatus)
+        case .halt: return .halted
+        default:
+            if case .error(let e) = errorValue {
+                errorValue = .none
+                return .failed(formError(e))
+            }
+            return .failed("*** Internal Error: unknown failure")
+        }
+    }
+
+    static func headerRange(in text: String) -> Range<String.Index>? {
+        var search = text.startIndex..<text.endIndex
+        while let r = text.range(of: "Red", options: [], range: search) {
+            var i = r.upperBound
+            while i < text.endIndex, text[i] == " " || text[i] == "\t" || text[i] == "\n" || text[i] == "\r" { i = text.index(after: i) }
+            let before = r.lowerBound == text.startIndex ? " " : text[text.index(before: r.lowerBound)]
+            if i < text.endIndex, text[i] == "[", before == " " || before == "\n" || before == "\t" || before == "\r" {
+                return r.lowerBound..<i
+            }
+            search = r.upperBound..<text.endIndex
+        }
+        return nil
+    }
+
+    /// The `== value` line the console prints for a result, or nil for unset.
+    public func resultLine(_ v: Value) -> String? {
+        if case .unset = v { return nil }
+        var text = Molder.mold(v, limit: 4096)
+        if text.unicodeScalars.count > 4000 { text += "..." }
+        return "== " + text
+    }
+}
