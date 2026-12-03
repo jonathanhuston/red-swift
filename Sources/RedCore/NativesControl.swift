@@ -10,6 +10,9 @@ extension Interpreter {
     func loopPass(_ body: Series, _ result: inout Value) throws(Signal) -> Bool {
         budget -= 1
         if budget <= 0 { throw .halt }
+        loopDepth += 1
+        defer { loopDepth -= 1 }
+        continued = false
         do {
             result = try evalBlock(body.buf, body.index)
             return true
@@ -20,6 +23,7 @@ extension Interpreter {
                 returnValue = .unset
                 return false
             case .continueLoop:
+                continued = true
                 return true
             default:
                 throw error
@@ -173,6 +177,8 @@ extension Natives {
             var result = Value.unset
             while true {
                 if !(try I.loopPass(body, &result)) { return result }
+                if I.continued { continue }
+                if case .unset = result { throw I.error("script", "no-return") }
                 if result.isTruthy { return result }
             }
         }
@@ -401,7 +407,10 @@ extension Natives {
             var result = Value.none
             while pc < buf.cells.count {
                 let cond = try I.evalExpr(buf, &pc)
-                if pc >= buf.cells.count { break }
+                if pc >= buf.cells.count {
+                    if cond.isTruthy { throw I.error("script", "invalid-arg", I.stack[b]) }
+                    break
+                }
                 let branch = buf.cells[pc]
                 pc += 1
                 if cond.isTruthy {
@@ -411,21 +420,32 @@ extension Natives {
                         result = branch
                     }
                     if !all { return result }
+                } else if all {
+                    result = .none
                 }
             }
             return result
         }
         I.def("break", "return value") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if I.loopDepth == 0 { throw I.error("throw", "break") }
             I.returnValue = I.on(b, 0) ? I.stack[b + 1] : .unset
             throw Signal.breakLoop
         }
-        I.def("continue", "") { (I: Interpreter, b: Int) throws(Signal) -> Value in throw Signal.continueLoop }
-        I.def("exit", "") { (I: Interpreter, b: Int) throws(Signal) -> Value in throw Signal.exitFn }
+        I.def("continue", "") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if I.loopDepth == 0 { throw I.error("throw", "continue") }
+            throw Signal.continueLoop
+        }
+        I.def("exit", "") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if I.fnDepth == 0 { throw I.error("throw", "return") }
+            throw Signal.exitFn
+        }
         I.def("return", "value") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if I.fnDepth == 0 { throw I.error("throw", "return") }
             I.returnValue = I.stack[b]
             throw Signal.returnFn
         }
         I.def("throw", "value name word") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+            if I.catchDepth == 0 { throw I.error("throw", "throw", I.stack[b]) }
             I.thrownValue = I.stack[b]
             I.thrownName = I.on(b, 1) ? I.stack[b + 2] : .none
             throw Signal.thrown
@@ -447,6 +467,9 @@ extension Natives {
             case .string(let s):
                 let buf = try I.load(s.string)
                 return try I.evalBlock(buf, 0)
+            case .path(let p), .getPath(let p):
+                var pc = 0
+                return try I.evalPath(p, BlockBuffer(), &pc, getOnly: false)
             case .error:
                 I.errorValue = v
                 throw Signal.error
@@ -481,7 +504,7 @@ extension Natives {
             guard case .block(let spec) = I.stack[b], case .block(let body) = I.stack[b + 1] else { return .none }
             return try I.makeFunction(spec: spec, body: body)
         }
-        I.def("function", "spec body") { (I: Interpreter, b: Int) throws(Signal) -> Value in
+        I.def("function", "spec body extern") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             guard case .block(let spec) = I.stack[b], case .block(let body) = I.stack[b + 1] else { return .none }
             return try I.makeAutoLocalFunction(spec: spec, body: body)
         }
@@ -694,6 +717,8 @@ extension Interpreter {
         guard case .block(let s) = stack[b] else { return .none }
         let named = on(b, 1)
         let names = stack[b + 2]
+        catchDepth += 1
+        defer { catchDepth -= 1 }
         do {
             return try evalBlock(s.buf, s.index)
         } catch {

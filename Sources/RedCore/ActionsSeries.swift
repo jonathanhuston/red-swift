@@ -578,7 +578,29 @@ extension Natives {
             let v = I.stack[b]
             switch v {
             case .pair(let x, let y): return .pair(y, x)
-            case .tuple(let t): return .tuple(Tuple(t.bytes.reversed()))
+            case .tuple(let t):
+                var bytes = t.bytes
+                var n = bytes.count
+                if I.on(b, 1) {
+                    guard case .integer(let p) = I.stack[b + 2], p >= 0 else { throw I.error("script", "out-of-range", I.stack[b + 2]) }
+                    n = Swift.min(n, Int(p))
+                }
+                var skip = 1
+                if I.on(b, 3) {
+                    guard case .integer(let k) = I.stack[b + 4], k > 0, n % Int(k) == 0 else {
+                        throw I.error("script", "out-of-range", I.stack[b + 4])
+                    }
+                    skip = Int(k)
+                }
+                // reverse groups of `skip` bytes within the first n bytes
+                var groups: [[UInt8]] = []
+                var i = 0
+                while i < n {
+                    groups.append(Array(bytes[i..<Swift.min(i + skip, n)]))
+                    i += skip
+                }
+                bytes.replaceSubrange(0..<n, with: groups.reversed().flatMap { $0 })
+                return .tuple(Tuple(bytes))
             default: break
             }
             let s = try I.needSeries(v)

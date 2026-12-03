@@ -47,19 +47,15 @@ public enum Numeric {
             (.time, .integer), (.time, .float), (.time, .percent), (.time, .time):
             return try floatMath(I, op, a, b)
         case (.char(let c), .integer(let y)):
-            guard case .integer(let r) = try intMath(I, op, Int32(c), y), r >= 0, r <= 0x10FFFF else {
-                throw I.error("math", "overflow")
-            }
-            return .char(UInt32(r))
+            return try charMath(I, op, c, Int64(y))
         case (.char(let c), .char(let d)):
-            guard case .integer(let r) = try intMath(I, op, Int32(c), Int32(d)), r >= 0, r <= 0x10FFFF else {
-                throw I.error("math", "overflow")
-            }
-            return .char(UInt32(r))
+            return try charMath(I, op, c, Int64(d))
         case (.integer(let x), .char(let c)):
             return try intMath(I, op, x, Int32(c))
         case (.char(let c), .float(let f)), (.char(let c), .percent(let f)):
-            return try floatMath(I, op, .float(Double(c)), .float(f))
+            // the float operand is truncated first; out-of-range values overflow
+            guard f.isFinite, f > -2147483649, f < 2147483648 else { throw I.error("math", "overflow") }
+            return try charMath(I, op, c, Int64(f))
 
         case (.pair(let x1, let y1), .pair(let x2, let y2)):
             return .pair(try pairPart(I, op, x1, x2), try pairPart(I, op, y1, y2))
@@ -122,6 +118,26 @@ public enum Numeric {
         }
     }
 
+    /// Character arithmetic: whole numbers, truncating division, and the result must be a valid
+    /// code point.
+    private static func charMath(_ I: Interpreter, _ op: MathOp, _ c: UInt32, _ y: Int64) throws(Signal) -> Value {
+        let x = Int64(c)
+        var r: Int64
+        switch op {
+        case .add: r = x + y
+        case .sub: r = x - y
+        case .mul: r = x * y
+        case .div:
+            if y == 0 { throw I.error("math", "zero-divide") }
+            r = x / y
+        case .rem:
+            if y == 0 { throw I.error("math", "zero-divide") }
+            r = x % y
+        }
+        guard r >= 0, r <= 0x10FFFF else { throw I.error("math", "overflow") }
+        return .char(UInt32(r))
+    }
+
     private static func isNumberLike(_ v: Value) -> Bool {
         switch v {
         case .integer, .float, .percent, .char, .pair, .tuple, .time, .date, .point2D, .point3D, .money: return true
@@ -147,7 +163,10 @@ public enum Numeric {
             return .float(Double(x) / Double(y))
         case .rem:
             if y == 0 { throw I.error("math", "zero-divide") }
-            if y == -1 { return .integer(0) }
+            if y == -1 {
+                if x == Int32.min { throw I.error("math", "overflow") }
+                return .integer(0)
+            }
             return .integer(x % y)
         }
     }

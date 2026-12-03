@@ -37,6 +37,9 @@ extension Interpreter {
     public func outcome(of signal: Signal) -> Outcome {
         sp = 0
         depth = 0
+        loopDepth = 0
+        fnDepth = 0
+        catchDepth = 0
         callNames.removeAll()
         var s = signal
         switch s {

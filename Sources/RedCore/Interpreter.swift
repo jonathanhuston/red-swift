@@ -22,6 +22,13 @@ public final class Interpreter {
     var nearPos = 0
 
     public var depth = 0
+    /// How many loops, function bodies and `catch` blocks are running: `break`, `return` and
+    /// `throw` outside of one raise an error on the spot, as upstream does.
+    var loopDepth = 0
+    var fnDepth = 0
+    var catchDepth = 0
+    /// Set by a loop pass that ended with `continue`.
+    var continued = false
     public var maxDepth = 3000
     /// Counts down on every call and loop pass; reaching zero raises `halt` (test watchdog).
     public var budget = Int.max
@@ -76,7 +83,7 @@ public final class Interpreter {
         guard let c = w.ctx else { throw error("script", "not-defined", .word(w)) }
         if c.kind == .function {
             let b = c.frameBase
-            if b < 0 { throw error("script", "not-in-context", .word(w)) }
+            if b < 0 { throw error("script", "not-defined", .word(w)) }
             stack[b + Int(w.index)] = v
             return
         }
@@ -235,8 +242,6 @@ public final class Interpreter {
                 throw error("script", "no-value", .word(w))
             case .op:
                 throw error("script", "no-op-arg", .word(w))
-            case .litWord(let lw):
-                return .word(lw)
             default:
                 return val
             }
@@ -247,9 +252,7 @@ public final class Interpreter {
             try set(w, val)
             return val
         case .getWord(let w):
-            let val = try get(w)
-            if case .unset = val, w.ctx?.kind != .function { throw error("script", "no-value", .word(w)) }
-            return val
+            return try get(w)
         case .litWord(let w):
             return .word(w)
         case .paren(let s):
@@ -466,7 +469,11 @@ public final class Interpreter {
             let ctx = f.ctx
             let saved = ctx.frameBase
             ctx.frameBase = base
-            defer { ctx.frameBase = saved }
+            fnDepth += 1
+            defer {
+                ctx.frameBase = saved
+                fnDepth -= 1
+            }
             do {
                 return try evalBlock(f.body.buf, f.body.index)
             } catch {

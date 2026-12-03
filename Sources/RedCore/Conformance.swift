@@ -11,8 +11,14 @@ public enum Conformance {
         public var errors = 0
         /// Assertions written in the file, counted lexically.
         public var total = 0
+        /// Assertions that never ran because an error cut their test short.
+        public var skipped = 0
         public var notes: [String] = []
-        public var rate: Double { total == 0 ? 0 : Swift.min(1, Double(passed) / Double(total)) }
+        /// Passed assertions out of those that ran or should have run.
+        public var rate: Double {
+            let n = passed + failed + skipped
+            return n == 0 ? 0 : Double(passed) / Double(n)
+        }
     }
 
     private static func countAsserts(_ buf: BlockBuffer) -> Int {
@@ -119,11 +125,13 @@ public enum Conformance {
                     return report
                 default: break
                 }
-                // resume at the next test or group marker
+                // resume at the next test or group marker; assertions passed over count as skipped
+                if case .word(let w) = buf.cells[at], w.name.hasPrefix("--assert") { report.skipped += 1 }
                 pc = Swift.max(pc, at + 1)
                 while pc < buf.cells.count {
-                    if case .word(let w) = buf.cells[pc], w.name == "--test--" || w.name.hasPrefix("===") || w.name.hasPrefix("~~~") {
-                        break
+                    if case .word(let w) = buf.cells[pc] {
+                        if w.name == "--test--" || w.name.hasPrefix("===") || w.name.hasPrefix("~~~") { break }
+                        if w.name.hasPrefix("--assert") { report.skipped += 1 }
                     }
                     pc += 1
                 }
@@ -149,9 +157,9 @@ public enum Conformance {
         for f in files {
             let r = run(path: f, maxNotes: notes ? 40 : 0)
             passed += r.passed
-            total += r.total
+            total += r.passed + r.failed + r.skipped
             let pct = String(format: "%5.1f%%", r.rate * 100)
-            print("\(pct)  \(r.passed)/\(r.total)  failed \(r.failed)  errors \(r.errors)  \(r.file)")
+            print("\(pct)  \(r.passed)/\(r.passed + r.failed + r.skipped)  failed \(r.failed)  skipped \(r.skipped)  errors \(r.errors)  \(r.file)")
             if notes { for n in r.notes { print("    " + n) } }
         }
         if files.count > 1 {

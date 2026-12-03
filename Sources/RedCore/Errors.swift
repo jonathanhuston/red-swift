@@ -106,6 +106,8 @@ extension Interpreter {
             for i in 3...5 where !e.values[i].isNone { parts.append(Molder.form(e.values[i])) }
             return parts.joined(separator: " ")
         }
+        // syntax errors show their arguments formed; every other category molds them
+        let syntax = c.name == Symbols.intern("syntax")
         switch c.ids[k].template {
         case .string(let s):
             return s.string
@@ -113,10 +115,10 @@ extension Interpreter {
             var parts: [String] = []
             for item in b.buf.cells {
                 switch item {
-                case .getWord(let w):
+                case .getWord(let w), .word(let w):
                     let idx = e.find(w.sym)
                     let v = idx >= 0 ? e.values[Int(idx)] : .none
-                    parts.append(Molder.mold(v, flat: true, limit: 60))
+                    parts.append(syntax ? Molder.form(v, limit: 80) : Molder.mold(v, flat: true, limit: 80))
                 case .string(let s):
                     parts.append(s.string)
                 default:

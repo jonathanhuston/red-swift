@@ -222,7 +222,8 @@ extension Natives {
             var scale = 1.0
             var scaleIsFloat = false
             if I.on(b, 1) {
-                guard let s = Numeric.double(I.stack[b + 2]), s != 0 else { throw I.error("math", "zero-divide") }
+                guard let s = Numeric.double(I.stack[b + 2]) else { throw I.error("script", "invalid-arg", I.stack[b + 2]) }
+                if s == 0 { return v }  // a zero scale leaves the value as it is
                 scale = Swift.abs(s)
                 if case .integer = I.stack[b + 2] {} else { scaleIsFloat = true }
             }

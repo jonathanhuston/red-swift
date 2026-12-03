@@ -9,6 +9,7 @@ extension Interpreter {
 
     public func makeFunction(spec: Series, body: Series) throws(Signal) -> Value {
         let specCopy = Series(SeriesOps.copy(spec.buf, from: spec.head, deep: false))
+        try validateSpec(specCopy)
         let call = CallSpec(spec: specCopy)
         let ctx = Context(kind: .function, capacity: call.slotCount)
         for sym in call.slots {
@@ -19,6 +20,36 @@ extension Interpreter {
         guard case .block(let bodyCopy) = SeriesOps.deepCopy(.block(body), strings: false) else { return .none }
         bind(bodyCopy.buf, to: ctx)
         return .function(FunctionObject(spec: specCopy, body: bodyCopy, ctx: ctx, call: call))
+    }
+
+    /// Rejects malformed specs: only `return:` may be a set-word, it needs a type block, and after
+    /// it only a doc string and `/local` words may follow.
+    private func validateSpec(_ spec: Series) throws(Signal) {
+        let cells = spec.buf.cells
+        var afterReturn = false
+        var inLocals = false
+        var i = spec.head
+        while i < cells.count {
+            let cell = cells[i]
+            switch cell {
+            case .setWord(let w):
+                guard w.name.lowercased() == "return", i + 1 < cells.count, case .block = cells[i + 1] else {
+                    throw error("script", "bad-func-def", cell)
+                }
+                afterReturn = true
+                i += 1
+            case .refinement(let r):
+                inLocals = Symbols.canon(r.sym) == Interpreter.localSym
+                if afterReturn && !inLocals { throw error("script", "bad-func-def", cell) }
+            case .word, .litWord, .getWord:
+                if afterReturn && !inLocals { throw error("script", "bad-func-def", cell) }
+            case .string, .block:
+                break
+            default:
+                throw error("script", "bad-func-def", cell)
+            }
+            i += 1
+        }
     }
 
     /// `function`: every set-word in the body (and loop words) becomes a local, except /extern ones.

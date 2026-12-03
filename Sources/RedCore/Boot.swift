@@ -8,6 +8,7 @@ extension Interpreter {
     }
 
     public func boot() {
+        Molder.errorFormatter = { [unowned self] e in self.formError(e) }
         for t in TypeID.userTypes { setGlobal(t.name, .datatype(t)) }
         setGlobal("none", .none)
         setGlobal("true", .logic(true))
@@ -123,6 +124,9 @@ extension Interpreter {
                 }
                 sp = 0
                 depth = 0
+                loopDepth = 0
+                fnDepth = 0
+                catchDepth = 0
                 callNames.removeAll()
             }
         }

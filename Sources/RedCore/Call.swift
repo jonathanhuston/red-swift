@@ -81,9 +81,6 @@ public final class CallSpec {
                 if canon == CallSpec.localSym {
                     inLocals = true
                     current = nil
-                } else if canon == CallSpec.externSym {
-                    // words after /extern are not part of the frame
-                    while i + 1 < cells.count, case .word = cells[i + 1] { i += 1 }
                 } else {
                     inLocals = false
                     let r = RefDesc(sym: canon, slot: addSlot(w.sym, ref: true))

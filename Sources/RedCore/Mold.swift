@@ -11,6 +11,9 @@ public struct MoldOptions {
 }
 
 public enum Molder {
+    /// Produces the console text of an error (installed by the interpreter, which owns the catalog).
+    public static var errorFormatter: ((Context) -> String)?
+
     public static func mold(_ v: Value, only: Bool = false, all: Bool = false, flat: Bool = false, limit: Int? = nil) -> String {
         var m = MoldState()
         m.opts.only = only
@@ -650,6 +653,8 @@ struct MoldState {
                 mold(m.values[i], indent: 0)
                 if i + 1 < m.keys.count { put(10) }
             }
+        case .error(let c):
+            if let f = Molder.errorFormatter { put(f(c)) } else { mold(v, indent: 0) }
         case .object(let c):
             for i in 0..<c.count {
                 if full { break }

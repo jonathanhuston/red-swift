@@ -1,0 +1,23 @@
+# file  minimum pass rate (%), ratcheted up as the interpreter improves
+integer-test.red 99.8
+logic-test.red 99.9
+conditional-test.red 99.9
+loop-test.red 93.7
+switch-test.red 99.9
+case-test.red 98.0
+function-test.red 98.6
+evaluation-test.red 74.9
+unset-test.red 99.9
+throw-test.red 97.0
+try-test.red 87.7
+comparison-test.red 99.7
+same-test.red 99.9
+strict-equal-test.red 99.9
+type-test.red 99.9
+char-test.red 99.9
+power-test.red 99.9
+tuple-test.red 99.9
+pair-test.red 94.6
+time-test.red 96.6
+float-test.red 96.1
+lexer-test.red 87.5

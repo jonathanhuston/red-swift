@@ -42,6 +42,7 @@ extension Natives {
             }
             return .float(atan2(y, x))
         }
+        I.defOp("//", "modulo")
         // hot mezzanines: native versions of first/second/last/empty?
         func nth(_ name: String, _ n: Int) {
             I.defNew(name, "[\"Returns the \(name) value in a series\" s [series! tuple! pair! any-point! date! time!]]") { (I: Interpreter, b: Int) throws(Signal) -> Value in
@@ -153,6 +154,8 @@ extension Natives {
                 var skip = 1
                 if I.on(b, caseIdx + 1), let n = Numeric.int32(I.stack[b + caseIdx + 2]) { skip = Swift.max(1, Int(n)) }
                 switch (a, c) {
+                case (.date(let x), .date(let y)) where name == "difference":
+                    return .time(DateOps.instant(x) - DateOps.instant(y))
                 case (.typeset(let x), .typeset(let y)):
                     switch name {
                     case "union": return .typeset(Typeset(bits: x.bits | y.bits))
