@@ -137,7 +137,7 @@ Other options:
 
 | Option | Effect |
 |---|---|
-| `--appearance light\|dark\|auto` | Force light or dark windows (default: follow the system). `RED_APPEARANCE=light\|dark` does the same. |
+| `--appearance MODE` | Force light or dark windows; `MODE` is `light`, `dark` or `auto` (the default: follow the system). Setting `RED_APPEARANCE` to `light` or `dark` does the same. |
 | `--headless --snapshot out.png [--after seconds]` | Run a GUI script without showing its window and save a picture of it. |
 | `--events "click 170,210; wait 0.5"` | Send scripted mouse clicks to the window (coordinates in points). |
 | `--conform [--notes] file...` | Run Red quick-test files and report pass rates. |
