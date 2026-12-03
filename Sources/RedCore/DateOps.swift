@@ -117,6 +117,24 @@ public enum DateOps {
         case 11, 15:
             guard let n = Numeric.int32(v) else { return nil }
             return make(days: DateMath.daysFromCivil(Int(d.year), 1, 1) + Int(n) - 1, time: time, zone: zone)
+        case 10:
+            // move within the week: 1 is Monday, 7 Sunday; other numbers run on into nearby weeks
+            guard let n = Numeric.int32(v) else { return nil }
+            let current = DateMath.weekday(Int(d.year), Int(d.month), Int(d.day))
+            return make(days: days + Int(n) - current, time: time, zone: zone)
+        case 13:
+            // first day of week n, weeks starting on Sunday and week 1 starting on January 1st
+            guard let n = Numeric.int32(v) else { return nil }
+            let jan1 = DateMath.daysFromCivil(Int(d.year), 1, 1)
+            if n <= 1 { return make(days: jan1, time: time, zone: zone) }
+            let sundayOffset = DateMath.weekday(Int(d.year), 1, 1) % 7
+            return make(days: jan1 - sundayOffset + (Int(n) - 1) * 7, time: time, zone: zone)
+        case 14:
+            // Monday of ISO week n
+            guard let n = Numeric.int32(v) else { return nil }
+            let jan4 = DateMath.daysFromCivil(Int(d.year), 1, 4)
+            let monday = jan4 - (DateMath.weekday(Int(d.year), 1, 4) - 1)
+            return make(days: monday + (Int(n) - 1) * 7, time: time, zone: zone)
         case 1:
             guard case .date(let nd) = v else { return nil }
             return DateValue(year: Int(nd.year), month: Int(nd.month), day: Int(nd.day), time: time, zone: zone)

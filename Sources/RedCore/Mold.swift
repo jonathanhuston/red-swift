@@ -303,8 +303,15 @@ struct MoldState {
             default: put("[]")
             }
             put("]")
-        case .vector:
-            put("make vector! []")
+        case .vector(let s):
+            // the element type is spelled out only when it is not the default for its kind
+            let t = s.buf.elementType ?? .integer
+            let defaultBits = (t == .float || t == .percent) ? 64 : 32
+            if s.buf.elementBits != defaultBits {
+                moldBlock(s, open: "make vector! [\(t.name) \(s.buf.elementBits) [", close: "]]", indent: indent, only: false)
+            } else {
+                moldBlock(s, open: "make vector! [", close: "]", indent: indent, only: false)
+            }
         case .money(let m):
             put(Molder.formMoney(m))
         case .image(let img):
@@ -643,7 +650,7 @@ struct MoldState {
         case .ref(let s):
             put("@")
             raw(s)
-        case .block(let s), .paren(let s), .hash(let s):
+        case .block(let s), .paren(let s), .hash(let s), .vector(let s):
             formBlock(s)
         case .path, .setPath, .getPath, .litPath:
             mold(v, indent: 0)

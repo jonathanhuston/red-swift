@@ -161,7 +161,7 @@ public enum Conformance {
         var passed = 0
         var total = 0
         for f in files {
-            let r = run(path: f, maxNotes: notes ? 40 : 0)
+            let r = run(path: f, maxNotes: notes ? 400 : 0)
             passed += r.passed
             total += r.passed + r.failed + r.skipped
             let pct = String(format: "%5.1f%%", r.rate * 100)

@@ -17,9 +17,11 @@ extension Interpreter {
         case .block(_, let target):
             var items = ContiguousArray<Value>()
             var spliced = false
-            if !only {
+            let elementType = target.buf.elementType
+            if !only || elementType != nil {
                 switch value {
-                case .block(let v), .paren(let v), .hash(let v):
+                case .block(let v), .paren(let v), .hash(let v), .vector(let v), .path(let v), .setPath(let v),
+                    .getPath(let v), .litPath(let v):
                     spliced = true
                     var n = v.length
                     if let part { n = Swift.max(0, Swift.min(n, try partCount(SeriesRef(value)!, part))) }
@@ -28,6 +30,10 @@ extension Interpreter {
                 }
             }
             if !spliced { items = [value] }
+            if let elementType {
+                // a vector only holds values of its element type
+                for item in items where item.type != elementType { throw error("script", "invalid-arg", item) }
+            }
             if times > 1 {
                 let one = items
                 for _ in 1..<times { items.append(contentsOf: one) }
@@ -36,9 +42,22 @@ extension Interpreter {
             return items.count
         case .text(let type, let target):
             var chars = textOf(value, for: type)
-            if let part, SeriesRef(value) != nil {
-                let n = Swift.max(0, Swift.min(chars.count, try partCount(SeriesRef(value)!, part)))
-                chars = ContiguousArray(chars[0..<n])
+            if let part, !only, let blk = value.anyBlock, let count = Numeric.int32(part) {
+                // a block's /part counts its elements (a negative count takes those before its position)
+                let n = Int(count)
+                let lo = n < 0 ? Swift.max(0, blk.head + n) : blk.head
+                let hi = n < 0 ? blk.head : Swift.min(blk.buf.cells.count, blk.head + n)
+                chars = []
+                for cell in blk.buf.cells[lo..<Swift.max(lo, hi)] { chars.append(contentsOf: textOf(cell, for: type)) }
+            } else if let part {
+                // /part limits the characters added
+                var n = chars.count
+                if let count = Numeric.int32(part) {
+                    n = Int(count)
+                } else if let v = SeriesRef(value) {
+                    n = try partCount(v, part)
+                }
+                chars = ContiguousArray(chars[0..<Swift.max(0, Swift.min(chars.count, n))])
             }
             if times > 1 {
                 let one = chars
@@ -288,7 +307,13 @@ extension Natives {
                 // position of a word in its context (used for face facets)
                 return w.index >= 0 ? .int(Int(w.index) + 1) : .none
             }
-            return .int(try I.needSeries(I.stack[b]).index + 1)
+            // the stored position, even when the series has since shrunk below it
+            let v = I.stack[b]
+            if let s = v.anyBlock { return .int(s.index + 1) }
+            if let s = v.anyString { return .int(s.index + 1) }
+            if case .binary(let s) = v { return .int(s.index + 1) }
+            if case .vector(let s) = v { return .int(s.index + 1) }
+            return .int(try I.needSeries(v).index + 1)
         }
         I.def("length?", "series") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             let v = I.stack[b]
@@ -397,7 +422,15 @@ extension Natives {
             if let s = SeriesRef(v) {
                 var from = s.index
                 var count = s.length
-                if I.on(b, 1) {
+                if I.on(b, 1), case .pair(let a, let c) = I.stack[b + 2] {
+                    // a pair gives start and end positions, each with `at` semantics
+                    @MainActor func pos(_ n: Int32) -> Int {
+                        let p = n > 0 ? s.index + Int(n) - 1 : s.index + Int(n)
+                        return Swift.max(0, Swift.min(p, s.count))
+                    }
+                    from = pos(a)
+                    count = Swift.max(0, pos(c) - from)
+                } else if I.on(b, 1) {
                     let n = try I.partCount(s, I.stack[b + 2])
                     if n < 0 {
                         from = Swift.max(0, s.index + n)
@@ -406,7 +439,13 @@ extension Natives {
                         count = Swift.min(n, s.length)
                     }
                 }
-                return I.copyRange(s, from: from, count: count, deep: deep)
+                SeriesOps.cycleFound = false
+                let copy = I.copyRange(s, from: from, count: count, deep: deep)
+                if SeriesOps.cycleFound {
+                    SeriesOps.cycleFound = false
+                    throw I.error("internal", "no-cycle")
+                }
+                return copy
             }
             switch v {
             case .object(let c):
@@ -617,13 +656,31 @@ extension Natives {
             if I.on(b, 1) { n = Swift.max(0, Swift.min(n, try I.partCount(s, I.stack[b + 2]))) }
             let lo = s.index
             let hi = lo + n
+            var skip = 1
+            if I.on(b, 3) {
+                guard case .integer(let k) = I.stack[b + 4], k > 0, n % Int(k) == 0 else {
+                    throw I.error("script", "out-of-range", I.stack[b + 4])
+                }
+                skip = Int(k)
+            }
+            // with /skip, whole records change places and keep their inner order
+            @MainActor func reversed<T>(_ items: ArraySlice<T>) -> [T] {
+                if skip == 1 { return items.reversed() }
+                var out: [T] = []
+                var i = items.endIndex - skip
+                while i >= items.startIndex {
+                    out.append(contentsOf: items[i..<(i + skip)])
+                    i -= skip
+                }
+                return out
+            }
             switch s {
             case .block(_, let t):
                 try SeriesOps.rearrange(I, t.buf, action: "reverse", done: "reversed", index: lo, part: n) { () throws(Signal) in
-                    t.buf.cells[lo..<hi].reverse()
+                    t.buf.cells.replaceSubrange(lo..<hi, with: reversed(Array(t.buf.cells[lo..<hi])[...]))
                 }
-            case .text(_, let t): t.buf.s[lo..<hi].reverse()
-            case .bin(let t): t.buf.bytes[lo..<hi].reverse()
+            case .text(_, let t): t.buf.s.replaceSubrange(lo..<hi, with: reversed(Array(t.buf.s[lo..<hi])[...]))
+            case .bin(let t): t.buf.bytes.replaceSubrange(lo..<hi, with: reversed(Array(t.buf.bytes[lo..<hi])[...]))
             }
             return v
         }

@@ -144,6 +144,8 @@ extension Interpreter {
                 chars = []
                 for (i, cell) in blk.buf.cells[blk.head...].enumerated() {
                     if type == .file && i > 0 { chars.append(0x2F) }
+                    if type == .url && i == 1 { chars.append(contentsOf: scalars("://")) }
+                    if type == .url && i > 1 { chars.append(0x2F) }
                     chars.append(contentsOf: scalars(Molder.form(cell)))
                 }
             case .char(let c):
@@ -181,7 +183,12 @@ extension Interpreter {
                 return .binary(Bin(BinaryBuffer(try bytesOf(spec))))
             }
         case .block, .paren, .hash, .path, .setPath, .getPath, .litPath:
+            if case .vector(let v) = spec {
+                return Value.list(type, Series(BlockBuffer(ContiguousArray(v.buf.cells[v.head...]))))
+            }
             return Value.list(type, Series(try blockFrom(spec)))
+        case .vector:
+            return try makeVector(spec)
         case .word, .setWord, .getWord, .litWord, .refinement, .issue:
             switch spec {
             case .word(let w), .setWord(let w), .getWord(let w), .litWord(let w), .refinement(let w), .issue(let w):
@@ -292,24 +299,51 @@ extension Interpreter {
                 let days = Int((Double(i) / 86400).rounded(.down))
                 return .date(DateOps.make(days: days, time: Double(i) - Double(days) * 86400, zone: 0))
             case .block(let blk):
+                // [day month year] or [year month day], then a time (or hour [minute [second]]),
+                // then a zone (a time, or hours [minutes])
                 let c = Array(blk.buf.cells[blk.head...])
-                guard c.count >= 3, let a = Numeric.int32(c[0]), let m = Numeric.int32(c[1]), let y = Numeric.int32(c[2]) else {
+                guard c.count >= 3, case .integer(let a) = c[0], case .integer(let m) = c[1], case .integer(let y) = c[2] else {
                     throw badTo(type, spec)
                 }
-                // [day month year ...] or [year month day ...] when the first number is large
                 let (day, year) = a > 31 ? (Int(y), Int(a)) : (Int(a), Int(y))
+                var rest = Array(c[3...])
                 var time: Double?
-                var zone = 0
-                if c.count > 3 {
-                    if case .time(let t) = c[3] {
+                if let first = rest.first {
+                    if case .time(let t) = first {
                         time = t
-                        if c.count > 4 {
-                            if case .time(let z) = c[4] { zone = safeInt(z / 60) }
-                            if case .integer(let z) = c[4] { zone = Int(z) * 60 }
-                        }
+                        rest.removeFirst()
                     } else {
-                        let parts = c[3...].map { Numeric.double($0) ?? 0 }
+                        var parts: [Double] = []
+                        while parts.count < 3, let v = rest.first {
+                            if case .integer(let n) = v {
+                                parts.append(Double(n))
+                            } else if case .float(let f) = v, parts.count == 2 {
+                                parts.append(f)
+                            } else {
+                                break
+                            }
+                            rest.removeFirst()
+                        }
+                        guard !parts.isEmpty else { throw badTo(type, spec) }
                         time = parts[0] * 3600 + (parts.count > 1 ? parts[1] * 60 : 0) + (parts.count > 2 ? parts[2] : 0)
+                    }
+                }
+                var zone = 0
+                if !rest.isEmpty {
+                    switch rest[0] {
+                    case .time(let z):
+                        guard rest.count == 1 else { throw badTo(type, spec) }
+                        zone = Int((z / 60).rounded())
+                    case .integer(let h):
+                        var minutes = 0
+                        if rest.count == 2, case .integer(let mm) = rest[1] {
+                            minutes = Int(mm)
+                        } else if rest.count != 1 {
+                            throw badTo(type, spec)
+                        }
+                        zone = Int(h) * 60 + (h < 0 ? -minutes : minutes)
+                    default:
+                        throw badTo(type, spec)
                     }
                 }
                 let days = DateMath.daysFromCivil(year, Int(m), 1) + day - 1
@@ -365,6 +399,76 @@ extension Interpreter {
             if let hook = toHook, let v = try hook(self, type, spec) { return v }
             throw badTo(type, spec)
         }
+    }
+
+    /// make vector! [1 2 3] | make vector! 10 | make vector! [float! 64 [1.0 2.0]] | [integer! 16 5]
+    func makeVector(_ spec: Value) throws(Signal) -> Value {
+        let buf = BlockBuffer()
+        buf.elementType = .integer
+        buf.elementBits = 32
+        func zero(_ t: TypeID) -> Value {
+            switch t {
+            case .float: return .float(0)
+            case .percent: return .percent(0)
+            case .char: return .char(0)
+            default: return .integer(0)
+            }
+        }
+        func fill(_ values: Series) throws(Signal) {
+            let cells = values.buf.cells[values.head...]
+            if let first = cells.first, buf.elementType == .integer, first.type != .integer {
+                buf.elementType = first.type
+                buf.elementBits = (first.type == .float || first.type == .percent) ? 64 : 32
+            }
+            guard [.integer, .float, .percent, .char].contains(buf.elementType!) else { throw badMake(.vector, spec) }
+            for c in cells {
+                guard c.type == buf.elementType else { throw badMake(.vector, spec) }
+                buf.cells.append(c)
+            }
+        }
+        switch spec {
+        case .integer(let n):
+            guard n >= 0 else { throw badMake(.vector, spec) }
+            buf.cells = ContiguousArray(repeating: .integer(0), count: Int(n))
+        case .float(let f):
+            guard f >= 0 else { throw badMake(.vector, spec) }
+            buf.cells = ContiguousArray(repeating: .integer(0), count: Int(f))
+        case .vector(let v):
+            buf.elementType = v.buf.elementType
+            buf.elementBits = v.buf.elementBits
+            buf.cells = ContiguousArray(v.buf.cells[v.head...])
+        case .block(let b):
+            let cells = Array(b.buf.cells[b.head...])
+            var typed: TypeID?
+            if let first = cells.first {
+                var f = first
+                if case .word(let w) = f, let v = try? get(w) { f = v }
+                if case .datatype(let t) = f { typed = t }
+            }
+            if let typed {
+                guard cells.count >= 2, case .integer(let bits) = cells[1], [8, 16, 32, 64].contains(bits),
+                    [.integer, .float, .percent, .char].contains(typed)
+                else { throw badMake(.vector, spec) }
+                buf.elementType = typed
+                buf.elementBits = Int(bits)
+                if cells.count >= 3 {
+                    switch cells[2] {
+                    case .integer(let n): buf.cells = ContiguousArray(repeating: zero(typed), count: Swift.max(0, Int(n)))
+                    case .block(let values):
+                        for c in values.buf.cells[values.head...] {
+                            guard c.type == typed else { throw badMake(.vector, spec) }
+                            buf.cells.append(c)
+                        }
+                    default: throw badMake(.vector, spec)
+                    }
+                }
+            } else {
+                try fill(b)
+            }
+        default:
+            throw badMake(.vector, spec)
+        }
+        return .vector(Series(buf))
     }
 
     func makeError(_ spec: Value) throws(Signal) -> Value {
@@ -462,6 +566,8 @@ extension Interpreter {
             case .integer, .float: return .binary(Bin(BinaryBuffer()))
             default: return try to(type, spec)
             }
+        case .vector:
+            return try makeVector(spec)
         case .map:
             switch spec {
             case .integer, .float: return .map(MapObject())

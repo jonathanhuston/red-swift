@@ -71,10 +71,6 @@ public final class OpObject {
     }
 }
 
-public final class VectorObject {
-    public init() {}
-}
-
 /// `money!`: an exact decimal amount with an optional three-letter currency.
 public final class MoneyObject {
     public var negative: Bool

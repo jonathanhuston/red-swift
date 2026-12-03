@@ -455,7 +455,8 @@ public final class Lexer {
                 if cur == 0 || cur == 10 { throw missing("\"", at: start) }
                 pos += 1
             }
-            let v = decodePercent(s, pos)
+            // a quoted file is taken literally (no %XX decoding)
+            let v = ContiguousArray(src[s..<pos])
             pos += 1
             return .file(Str(StringBuffer(v)))
         }

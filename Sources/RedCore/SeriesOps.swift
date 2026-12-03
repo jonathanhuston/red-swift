@@ -143,11 +143,15 @@ public enum SeriesOps {
         let hi = count.map { Swift.min(lo + Swift.max(0, $0), buf.cells.count) } ?? buf.cells.count
         let out = BlockBuffer(ContiguousArray(buf.cells[lo..<hi]))
         out.compiled = buf.compiled
+        out.elementType = buf.elementType
+        out.elementBits = buf.elementBits
         if let nl = buf.nl, lo < nl.count {
             out.nl = ContiguousArray(nl[lo..<Swift.min(hi, nl.count)])
             while out.nl!.count < out.cells.count { out.nl!.append(false) }
         }
         if deep {
+            copying.append(ObjectIdentifier(buf))
+            defer { copying.removeLast() }
             for i in out.cells.indices { out.cells[i] = deepCopy(out.cells[i], strings: true) }
         }
         return out
@@ -155,9 +159,21 @@ public enum SeriesOps {
 
     /// Copies nested series. `strings` false copies only block-like values (what `func` does to a
     /// body, which is why literal strings in a function are shared between calls).
+    /// Buffers being deep-copied, to stop at cycles.
+    private static var copying: [ObjectIdentifier] = []
+    /// Set when a deep copy met a cycle (checked by `copy/deep`, which reports `no-cycle`).
+    static var cycleFound = false
+
     public static func deepCopy(_ v: Value, strings: Bool) -> Value {
         switch v {
         case .block(let s), .paren(let s), .hash(let s), .path(let s), .setPath(let s), .getPath(let s), .litPath(let s):
+            let id = ObjectIdentifier(s.buf)
+            if copying.contains(id) {
+                cycleFound = true
+                return v
+            }
+            copying.append(id)
+            defer { copying.removeLast() }
             let out = BlockBuffer(ContiguousArray(s.buf.cells[s.head...]))
             out.compiled = s.buf.compiled
             if let nl = s.buf.nl, s.head < nl.count {

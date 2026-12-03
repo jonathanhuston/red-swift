@@ -106,6 +106,10 @@ public final class BlockBuffer {
     public var cells: ContiguousArray<Value>
     /// "New line before this cell" markers, kept only for blocks that have any (used by `mold`).
     public var nl: ContiguousArray<Bool>?
+    /// For `vector!` buffers: the datatype every element must have (nil for ordinary blocks).
+    public var elementType: TypeID?
+    /// For `vector!` buffers: bits per element (8, 16, 32 or 64).
+    public var elementBits = 32
     /// True for code from the vendored (upstream-compiled) function bodies. In such code a local
     /// word that holds a function is a plain value, as it is in compiled Red.
     public var compiled = false
@@ -262,7 +266,7 @@ public enum Value {
     case native(NativeObject)
     case op(OpObject)
 
-    case vector(VectorObject)
+    case vector(Series)
     case money(MoneyObject)
     case image(ImageObject)
     case event(EventObject)
@@ -376,6 +380,7 @@ extension Value {
         case .setPath: return .setPath(s)
         case .getPath: return .getPath(s)
         case .litPath: return .litPath(s)
+        case .vector: return .vector(s)
         default: return .block(s)
         }
     }

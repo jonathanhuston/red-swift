@@ -356,10 +356,11 @@ extension Natives {
         }
         I.def("enhex", "value") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             guard let s = I.stack[b].anyString else { throw I.error("script", "invalid-arg", I.stack[b]) }
-            var allowed = CharacterSet.alphanumerics
-            allowed.insert(charactersIn: "-._~!*'();:@&=+$,/?#[]")
+            // ASCII letters, digits and URL punctuation stay; everything else becomes %XX of its UTF-8
+            var allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+            allowed.insert(charactersIn: "-._~!*'();:@&=+$,/?#[]%")
             let text = s.string
-            return Value.text(I.stack[b].type, Str(text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text))
+            return .str(text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text)
         }
         I.def("transcode", "src next one prescan scan part length into dst trace callback") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             let src = I.stack[b]

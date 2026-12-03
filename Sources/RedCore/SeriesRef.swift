@@ -7,6 +7,8 @@ enum SeriesRef {
     init?(_ v: Value) {
         if let s = v.anyBlock {
             self = .block(v.type, s)
+        } else if case .vector(let s) = v {
+            self = .block(.vector, s)
         } else if let s = v.anyString {
             self = .text(v.type, s)
         } else if case .binary(let b) = v {
@@ -86,7 +88,7 @@ extension Interpreter {
         case .tag(let s):
             if type == .tag { return ContiguousArray(s.buf.s[s.head...]) }
             return scalars(Molder.mold(v))
-        case .block(let b), .paren(let b), .hash(let b):
+        case .block(let b), .paren(let b), .hash(let b), .path(let b), .setPath(let b), .getPath(let b), .litPath(let b):
             var out = ContiguousArray<UInt32>()
             for cell in b.buf.cells[b.head...] { out.append(contentsOf: textOf(cell, for: type)) }
             return out
@@ -105,6 +107,7 @@ extension Interpreter {
         case .binary(let b): return ContiguousArray(b.buf.bytes[b.head...])
         case .string(let s), .file(let s), .url(let s), .tag(let s), .email(let s), .ref(let s):
             return ContiguousArray(s.string.utf8)
+        case .tuple(let t): return ContiguousArray(t.bytes)
         case .block(let b):
             var out = ContiguousArray<UInt8>()
             for cell in b.buf.cells[b.head...] { out.append(contentsOf: try bytesOf(cell)) }
