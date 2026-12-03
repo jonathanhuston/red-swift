@@ -27,8 +27,45 @@ extension Natives {
             let wantsError = I.on(b, 9)
             let wait = I.on(b, 1) || wantsOutput || wantsError
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", cmd]
+            if I.on(b, 4) {
+                process.executableURL = URL(fileURLWithPath: "/bin/sh")
+                process.arguments = ["-c", cmd]
+            } else {
+                // As upstream: without /shell the command is split into words (quotes, ~ and $VAR
+                // understood) and run directly; shell operators and command substitution are refused.
+                var words = wordexp_t()
+                let status = wordexp(cmd, &words, WRDE_NOCMD)
+                defer { if status == 0 { wordfree(&words) } }
+                var argv: [String] = []
+                if status == 0, let list = words.we_wordv {
+                    for i in 0..<Int(words.we_wordc) {
+                        if let w = list[i] { argv.append(String(cString: w)) }
+                    }
+                }
+                var executable: String?
+                if let first = argv.first {
+                    if first.contains("/") {
+                        executable = first
+                    } else {
+                        let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+                        for dir in path.split(separator: ":") {
+                            let candidate = String(dir) + "/" + first
+                            if FileManager.default.isExecutableFile(atPath: candidate) {
+                                executable = candidate
+                                break
+                            }
+                        }
+                    }
+                }
+                guard let executable, FileManager.default.isExecutableFile(atPath: executable) else {
+                    // upstream's child reports the problem and exits with -1
+                    let reason = status == 0 ? "command not found" : "cannot parse the command without /shell (shell operators need call/shell)"
+                    FileHandle.standardError.write(Data("call: \(reason): \(cmd)\n".utf8))
+                    return .integer(255)
+                }
+                process.executableURL = URL(fileURLWithPath: executable)
+                process.arguments = Array(argv.dropFirst())
+            }
             let outPipe = Pipe()
             let errPipe = Pipe()
             if wantsOutput { process.standardOutput = outPipe } else if !I.on(b, 3) && !wait { process.standardOutput = FileHandle.nullDevice }
@@ -49,8 +86,12 @@ extension Natives {
                 throw I.error("access", "cannot-open", I.stack[b])
             }
             if let inputData {
-                inPipe.fileHandleForWriting.write(inputData)
-                inPipe.fileHandleForWriting.closeFile()
+                // fed from another thread, so a child that answers before it has read everything cannot block us
+                let writer = inPipe.fileHandleForWriting
+                DispatchQueue.global().async {
+                    try? writer.write(contentsOf: inputData)
+                    try? writer.close()
+                }
             }
             if !wait { return .integer(process.processIdentifier) }
             // drain both pipes on other threads before waiting, so a chatty child cannot block on a full pipe

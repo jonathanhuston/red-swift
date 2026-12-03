@@ -72,7 +72,8 @@ enum VectorOps {
     }
 
     private static func store(_ buf: BlockBuffer, _ type: TypeID, int n: Int32) -> Value {
-        let raw: Value = type == .char ? .char(UInt32(bitPattern: n)) : .integer(n)
+        // a char result stays a code point (the arithmetic wraps like upstream's, then is masked)
+        let raw: Value = type == .char ? .char(UInt32(bitPattern: n) & 0x1F_FFFF) : .integer(n)
         return fit(buf, raw) ?? raw
     }
 

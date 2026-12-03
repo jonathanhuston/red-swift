@@ -45,13 +45,18 @@ extension Interpreter {
         }
     }
 
-    public func outcome(of signal: Signal) -> Outcome {
-        sp = 0
-        depth = 0
-        loopDepth = 0
-        fnDepth = 0
-        catchDepth = 0
-        callNames.removeAll()
+    /// What a top-level evaluation ended with. `resetStack` is for the top level only: a nested
+    /// dispatch (a GUI event handler run while `view` is still on the stack) must leave the
+    /// frames below it alone; the failed call has already unwound its own.
+    public func outcome(of signal: Signal, resetStack: Bool = true) -> Outcome {
+        if resetStack {
+            sp = 0
+            depth = 0
+            loopDepth = 0
+            fnDepth = 0
+            catchDepth = 0
+            callNames.removeAll()
+        }
         var s = signal
         switch s {
         case .breakLoop, .continueLoop, .returnFn, .exitFn, .thrown: s = strayError(s)

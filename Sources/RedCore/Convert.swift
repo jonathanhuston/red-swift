@@ -62,7 +62,7 @@ extension Interpreter {
             case .float(let f), .percent(let f):
                 guard f.isFinite, f >= -2147483648.99, f <= 2147483647.99 else { throw error("script", "type-limit", .datatype(.integer)) }
                 return .integer(Int32(f.rounded(.towardZero)))
-            case .char(let c): return .integer(Int32(c))
+            case .char(let c): return .integer(Int32(truncatingIfNeeded: c))
             case .time(let t): return .integer(Int32(clamping: safeInt(t.rounded(.towardZero))))
             case .logic(let l): return .integer(l ? 1 : 0)
             case .date(let d): return .integer(Int32(clamping: Int(DateOps.instant(d))))
@@ -454,9 +454,11 @@ extension Interpreter {
         switch spec {
         case .integer(let n):
             guard n >= 0 else { throw badMake(.vector, spec) }
+            if n > 268_435_456 { throw error("internal", "no-memory") }
             buf.cells = ContiguousArray(repeating: .integer(0), count: Int(n))
         case .float(let f):
             guard f >= 0 else { throw badMake(.vector, spec) }
+            guard f.isFinite, f <= 268_435_456 else { throw f.isFinite ? error("internal", "no-memory") : badMake(.vector, spec) }
             buf.cells = ContiguousArray(repeating: .integer(0), count: Int(f))
         case .vector(let v):
             buf.elementType = v.buf.elementType
@@ -478,7 +480,9 @@ extension Interpreter {
                 buf.elementBits = Int(bits)
                 if cells.count >= 3 {
                     switch cells[2] {
-                    case .integer(let n): buf.cells = ContiguousArray(repeating: zero(typed), count: Swift.max(0, Int(n)))
+                    case .integer(let n):
+                        if n > 268_435_456 { throw error("internal", "no-memory") }
+                        buf.cells = ContiguousArray(repeating: zero(typed), count: Swift.max(0, Int(n)))
                     case .block(let values):
                         for c in values.buf.cells[values.head...] {
                             guard let fitted = VectorOps.fit(buf, c) else { throw badMake(.vector, spec) }
@@ -697,6 +701,7 @@ extension Interpreter {
                 if let hook = toHook, let v = try hook(self, type, spec) { return v }
                 throw badMake(type, spec)
             }
+            if Int(Swift.max(0, pw)) * Int(Swift.max(0, ph)) > ImageObject.maxPixels { throw error("internal", "no-memory") }
             let img = ImageObject(width: Int(Swift.max(0, pw)), height: Int(Swift.max(0, ph)))
             switch fill {
             case .tuple, .binary: try ImageOps.setData(self, img, "rgb", fill)

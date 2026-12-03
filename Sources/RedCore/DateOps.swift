@@ -13,10 +13,16 @@ public enum DateOps {
         var days = days
         var time = time
         if let t = time {
-            let extra = (t / 86400).rounded(.down)
-            days += Int(extra)
-            time = t - extra * 86400
+            if t.isFinite {
+                let extra = (t / 86400).rounded(.down)
+                days = days &+ safeInt(extra)
+                time = Swift.abs(extra) < 9.0e15 ? t - extra * 86400 : 0
+            } else {
+                time = 0  // not a time of day at all
+            }
         }
+        // far enough for any year arithmetic to wrap as upstream's does, never far enough to overflow
+        days = Swift.max(-1_000_000_000_000, Swift.min(1_000_000_000_000, days))
         let (y, m, d) = DateMath.civilFromDays(days)
         return DateValue(year: y, month: m, day: d, time: time, zone: zone)
     }

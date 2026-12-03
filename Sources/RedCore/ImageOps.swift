@@ -234,7 +234,7 @@ enum ImageOps {
             return head + 1
         case .image(let src, _):
             let w1 = img.width, h1 = img.height
-            if w1 * h1 <= head { return head }
+            if w1 * h1 <= head || src.width <= 0 || src.height <= 0 { return head }
             let x = head % w1
             var y1 = head / w1
             var y2 = 0

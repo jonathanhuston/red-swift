@@ -351,6 +351,39 @@ extension Natives {
                     if let now = try I.get(w).anyString { i = now.index }
                     i += 1
                 }
+            } else if case .binary(let s) = start {
+                var i = s.index
+                while i < s.buf.bytes.count {
+                    try I.set(w, .binary(Bin(s.buf, i)))
+                    if !(try I.loopPass(body, &result)) {
+                        broke = true
+                        break
+                    }
+                    if case .binary(let now) = try I.get(w) { i = now.index }
+                    i += 1
+                }
+            } else if case .vector(let s) = start {
+                var i = s.index
+                while i < s.buf.cells.count {
+                    try I.set(w, .vector(Series(s.buf, i)))
+                    if !(try I.loopPass(body, &result)) {
+                        broke = true
+                        break
+                    }
+                    if case .vector(let now) = try I.get(w) { i = now.index }
+                    i += 1
+                }
+            } else if case .image(let img, let head) = start {
+                var i = head
+                while i < img.width * img.height {
+                    try I.set(w, .image(img, i))
+                    if !(try I.loopPass(body, &result)) {
+                        broke = true
+                        break
+                    }
+                    if case .image(_, let now) = try I.get(w) { i = now }
+                    i += 1
+                }
             } else {
                 throw I.error("script", "invalid-arg", start)
             }
@@ -391,6 +424,35 @@ extension Natives {
                     let keepGoing = try I.loopPass(body, &result)
                     if result.isTruthy && keepGoing {
                         try SeriesOps.removeText(I, s.buf, at: i, count: words.count)
+                    } else {
+                        i += words.count
+                    }
+                    if !keepGoing { break }
+                }
+            } else if case .binary(let s) = data {
+                var i = s.index
+                while i < s.buf.bytes.count {
+                    for (k, w) in words.enumerated() {
+                        try I.set(w, i + k < s.buf.bytes.count ? .integer(Int32(s.buf.bytes[i + k])) : .none)
+                    }
+                    let keepGoing = try I.loopPass(body, &result)
+                    if result.isTruthy && keepGoing {
+                        let hi = Swift.min(i + words.count, s.buf.bytes.count)
+                        if i < hi { s.buf.bytes.removeSubrange(i..<hi) }
+                    } else {
+                        i += words.count
+                    }
+                    if !keepGoing { break }
+                }
+            } else if case .vector(let s) = data {
+                var i = s.index
+                while i < s.buf.cells.count {
+                    for (k, w) in words.enumerated() {
+                        try I.set(w, i + k < s.buf.cells.count ? s.buf.cells[i + k] : .none)
+                    }
+                    let keepGoing = try I.loopPass(body, &result)
+                    if result.isTruthy && keepGoing {
+                        try SeriesOps.remove(I, s.buf, at: i, count: words.count)
                     } else {
                         i += words.count
                     }
@@ -508,11 +570,15 @@ extension Natives {
                 I.traceOn = true
                 I.tracing = false
                 I.traceDepth = 0
+                I.traceThrowReported = false
+                I.traceReported = nil
                 defer {
                     I.tracer = savedTracer
                     I.traceOn = savedOn
                     I.tracing = savedTracing
                     I.traceDepth = savedDepth
+                    I.traceThrowReported = false
+                    I.traceReported = nil
                 }
                 try I.trace(Interpreter.evInit, -1)
                 var result = v

@@ -23,7 +23,7 @@ public enum Numeric {
         case .float(let f), .percent(let f):
             guard f.isFinite, f >= -2147483648, f <= 2147483647 else { return nil }
             return Int32(f)
-        case .char(let c): return Int32(c)
+        case .char(let c): return Int32(truncatingIfNeeded: c)
         default: return nil
         }
     }
@@ -51,7 +51,7 @@ public enum Numeric {
         case (.char(let c), .char(let d)):
             return try charMath(I, op, c, Int64(d))
         case (.integer(let x), .char(let c)):
-            return try intMath(I, op, x, Int32(c))
+            return try intMath(I, op, x, Int32(truncatingIfNeeded: c))
         case (.char(let c), .float(let f)), (.char(let c), .percent(let f)):
             // the float operand is truncated first; out-of-range values overflow
             guard f.isFinite, f > -2147483649, f < 2147483648 else { throw I.error("math", "overflow") }
@@ -341,7 +341,9 @@ public enum Numeric {
         case .float(let f): return .float(Swift.abs(f))
         case .percent(let f): return .percent(Swift.abs(f))
         case .time(let t): return .time(Swift.abs(t))
-        case .pair(let x, let y): return .pair(Swift.abs(x), Swift.abs(y))
+        case .pair(let x, let y):
+            if x == Int32.min || y == Int32.min { throw I.error("math", "overflow") }
+            return .pair(Swift.abs(x), Swift.abs(y))
         case .point2D(let x, let y): return .point2D(Swift.abs(x), Swift.abs(y))
         case .point3D(let x, let y, let z): return .point3D(Swift.abs(x), Swift.abs(y), Swift.abs(z))
         case .char: return v

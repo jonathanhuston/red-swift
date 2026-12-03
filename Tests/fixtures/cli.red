@@ -3,7 +3,7 @@ print ["args:" mold system/options/args mold system/script/args]
 name: ask "Name? "
 print ["Hello" name]
 out: copy ""
-code: call/output "echo from-shell; exit 3" out
+code: call/shell/output "echo from-shell; exit 3" out
 print ["call:" code mold out]
 err: copy ""
 call/error "ls /nonexistent-dir-xyz" err

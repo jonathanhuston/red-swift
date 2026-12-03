@@ -517,7 +517,7 @@ enum DrawRenderer {
         do {
             ops = try parser.parse()
         } catch {
-            if case .failed(let text) = I.outcome(of: error) { print(text) }
+            if case .failed(let text) = I.outcome(of: error, resetStack: false) { print(text) }
             return
         }
         ctx.saveGState()
@@ -574,6 +574,7 @@ enum DrawRenderer {
         switch paint {
         case .pattern(let size, let crop, let m, let ops):
             mode = m
+            guard size.width.isFinite, size.height.isFinite, size.width <= 8192, size.height <= 8192 else { return nil }
             let w = Int(size.width.rounded()), h = Int(size.height.rounded())
             guard w > 0, h > 0 else { return nil }
             let img = ImageObject(width: w, height: h)

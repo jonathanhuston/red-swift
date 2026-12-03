@@ -224,6 +224,52 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 - Ruling: `hash!` still has no index (see M8); `map!` has one.
 - Ruling: `/dup` counts above about 268 million elements raise `no-memory` instead of being attempted.
 
+## Final review (whole branch, fresh reviewer)
+
+A reviewer with no part in the work read the branch, tried about a thousand hostile inputs and reproduced every finding below. All Critical and Important findings were fixed in one pass; each has a test in `Tests/RedCoreTests/ReviewTests.swift` that failed before the fix (12 tests, 40 failing checks) and passes now. Suite after the pass: `swift test` → 41 passed.
+
+- Final: fixed `delete` removing a whole folder tree (now one file or one empty folder, as upstream) — `deleteRefusesANonEmptyFolder` RED→GREEN.
+- Final: fixed `=` on objects or maps that refer to each other crashing the process — `cyclicObjectsAndMapsCompare` RED→GREEN.
+- Final: fixed `write/lines` with a single value writing no line break — `writeLinesEndsASingleValueWithANewline` RED→GREEN.
+- Final: fixed user errors (`do make error! "boom"`) printing an empty message — `userErrorsShowTheirMessage` RED→GREEN.
+- Final: fixed an error or throw raised inside a `do/trace` callback losing its value, and `throw` events not being reported after an earlier traced throw — `traceCallbackErrorsAndThrowsKeepTheirPayload` RED→GREEN.
+- Final: fixed `call` always going through the shell (now words are run directly unless `/shell`, as upstream) and a deadlock when feeding large input — `callWithoutShellDoesNotInterpretShellSyntaxAndTakesLargeInput` RED→GREEN. `Tests/fixtures/cli.red` now says `call/shell` where it uses `;`.
+- Final: fixed crashes when user code shrinks a series in the middle of `sort/compare`, `reverse` or `random` — `seriesSurviveBeingShrunkByUserCodeMidOperation` RED→GREEN.
+- Final: fixed `change` destroying the data when the value is the series itself, or when the value is rejected — `changeWithTheSeriesItselfKeepsTheData` RED→GREEN.
+- Final: fixed binary map keys not being copied — `binaryMapKeysAreCopied` RED→GREEN.
+- Final: fixed `forall` and `remove-each` refusing `binary!`, `vector!` (and `forall` on `image!`) — `forallAndRemoveEachTakeEverySeries` RED→GREEN.
+- Final: fixed process-killing traps on out-of-range numbers (`even?`/`odd?` on huge or non-finite floats, time and date fields, `absolute` on a pair, char vector maths, `make vector!`/`make image!` with absurd sizes, a non-finite Draw pattern size) — `outOfRangeNumbersRaiseErrorsInsteadOfTrapping` RED→GREEN (17 cases).
+- Final: fixed `change` on an image with an empty image returning a position before the head — `imageChangeWithAnEmptyImageStaysInRange` RED→GREEN.
+- Final: fixed Ctrl-C at the prompt during a blocking `view` leaving every later event handler dead: the halt now ends that event loop and returns to the prompt with the window still live; an error in an event handler no longer resets the evaluation stack under the `view` that is running. Checked by hand with the reviewer's reproduction (SIGINT during a timer-driven window: `(halted)`, the next lines run, the timer keeps counting); no automated test, since it needs a signal sent to a live REPL.
+
+- Final: minor (deferred): degenerate counts hang instead of failing fast (`append/dup [] [] 2147483647`, `new-line/skip` with a huge skip, `to-hex/size 255 2147483647`, `make bitset! 2147483647`; `1 ** 2000000000` takes 7 s).
+- Final: minor (deferred): blocks nested about 20,000 deep overflow the stack in `mold`, `load` and `=` (5,000 is fine).
+- Final: minor (deferred): `select/case` on a map ignores `/case`.
+- Final: minor (deferred): `swap` and `put` can place a value of the wrong type into a vector.
+- Final: minor (deferred): `on-deep-change*` is not called for in-place changes to strings (`reverse`, `sort`, `random`, `swap`, `trim`, `uppercase`), for any binary change, or for `swap`/`trim` on blocks — so `uppercase face/text` does not refresh a face.
+- Final: minor (deferred): `do/trace` on a file or URL returns the value unevaluated (upstream's own tools go through `do-file`, which works).
+- Final: minor (deferred): `round/to 2147483647 10` wraps around instead of promoting to float.
+- Final: minor (deferred): `make-dir` on a path that is an existing file reports success.
+- Final: minor (deferred): `read` of a file that is not valid UTF-8 substitutes U+FFFD instead of raising upstream's error.
+- Final: minor (deferred): the conformance floors compare a pass rate rounded to 0.1%, so a file can lose one to four assertions unnoticed (and a new pass can hide a new failure).
+- Final: minor (deferred): two game tests depend on line numbers and a marker in the sample scripts.
+- Final: minor (deferred): by reading only — `random -2147483648` can trap once in 2³¹ calls; a Mac with no display attached would trap in `screens()[0]`; loops that run entirely inside a native (`parse "aaa" [while []]`) cannot be stopped with Ctrl-C.
+
+### Rulings
+
+- Final: Ruling: set operations treat `1` and `1.0` (and `1x1` and `(1, 1)`) as different members although `=` calls them equal — values of different types never share a hash bucket; I believe upstream's hashed sets behave the same but did not confirm it — cost if wrong: `unique [1 1.0]` keeps both where real Red would keep one.
+- Final: Ruling: recursion is limited to 3,000 nested calls counting natives, about 1,500 levels of a recursive Red function — deeper needs a larger native stack — cost if wrong: a deeply recursive script reports `stack overflow` here that might still run on real Red.
+- Final: Ruling: `find` on a map returns the stored key itself, so changing it in place loses the entry — same hazard as upstream, as far as I can tell.
+- Final: Ruling: `refinement!` and `issue!` keys match word keys of the same spelling in a map — kept; cost if wrong: two keys real Red keeps apart collide here.
+- Final: Ruling: `sort/stable/compare` with a `<=` comparator is not stable — this follows upstream's mapping of a logic result (true means "greater").
+- Final: Ruling: removing keys from a map inside `foreach` over that map can skip entries — left as is.
+- Final: Ruling: GIF encoding goes through the system encoder, whose palette can round very dark colours to black.
+- Final: Ruling: `halt` in a script ends it with status 0, as upstream's non-console definition does.
+- Final: Ruling: `do/trace` with a callback that is not a function evaluates untraced instead of raising an error.
+- Final: Ruling: `RED_BOOT_DIR` (the developer switch that loads the boot sources from a folder) stays; it runs whatever that folder holds — cost if wrong: none unless someone sets that variable for you.
+- Final: Ruling: `call` without `/shell` reports "cannot parse" and returns 255 when the command uses shell operators, where upstream prints its own message from the child and exits with -1 — same outcome, different wording.
+- Final: Ruling: images are limited to 100 million pixels and vectors to about 268 million elements; a bigger request raises `no-memory`.
+
 ### Rulings (REPL step)
 
 - Ruling: `append` returns the head of the series, as upstream's doc string says and `clean-path` relies on (it returned the given position before; `cd` broke on it).

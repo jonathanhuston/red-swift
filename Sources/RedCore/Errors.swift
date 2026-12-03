@@ -108,7 +108,14 @@ extension Interpreter {
         }
         // syntax errors show their arguments formed; every other category molds them
         let syntax = c.name == Symbols.intern("syntax")
-        switch c.ids[k].template {
+        var template = c.ids[k].template
+        // a word names the error's own field that holds the message (user errors: 'arg1)
+        if let w = template.anyWord {
+            let idx = e.find(w.sym)
+            template = idx >= 0 ? e.values[Int(idx)] : .none
+            if template.anyString == nil, template.anyBlock == nil, !template.isNone { return Molder.form(template) }
+        }
+        switch template {
         case .string(let s):
             return s.string
         case .block(let b):

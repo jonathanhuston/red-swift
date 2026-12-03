@@ -568,14 +568,15 @@ public final class Interpreter {
         defer {
             traceOn = savedOn
             tracing = savedTracing
-            errorValue = savedError
-            thrownValue = savedThrown
-            thrownName = savedName
-            returnValue = savedReturn
         }
         let at = offset < 0 ? offset : offset - traceOrigin
         let frame = Value.pair(Int32(traceDepth), Int32(traceDepth + tracePushed))
         _ = try apply(tracer, [.word(Word(event)), offset < 0 ? .none : traceCode, .integer(Int32(at)), value, ref, frame])
+        // (only after a normal return: an error or throw raised by the callback keeps its own payload)
+        errorValue = savedError
+        thrownValue = savedThrown
+        thrownName = savedName
+        returnValue = savedReturn
     }
 
     /// `evalBlock` with events. Vendored (upstream-compiled) code emits none, but what it hands

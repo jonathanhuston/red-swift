@@ -287,6 +287,7 @@ extension Interpreter {
             var k = MapObject.normalize(key)
             // series keys are copied so later changes to the original do not disturb the map
             if k.anyString != nil || k.anyBlock != nil { k = SeriesOps.deepCopy(k, strings: true) }
+            if case .binary(let bin) = k { k = .binary(Bin(BinaryBuffer(ContiguousArray(bin.buf.bytes[bin.head...])))) }
             m.append(key: k, value: value)
         }
     }

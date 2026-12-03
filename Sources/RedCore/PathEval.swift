@@ -211,8 +211,8 @@ extension Interpreter {
             let h = (a / 3600).rounded(.down)
             let m = ((a - h * 3600) / 60).rounded(.down)
             switch accessor(sel, ["hour", "minute", "second"]) {
-            case 1: return .int(Int(t < 0 ? -h : h))
-            case 2: return .int(Int(m))
+            case 1: return .integer(Int32(clamping: safeInt(t < 0 ? -h : h)))
+            case 2: return .integer(Int32(clamping: safeInt(m)))
             case 3: return .float(a - h * 3600 - m * 60)
             default: throw error("script", "invalid-path", .path(path), sel)
             }

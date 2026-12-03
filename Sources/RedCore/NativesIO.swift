@@ -140,6 +140,8 @@ extension Natives {
             default:
                 bytes = Data(Molder.mold(data).utf8)
             }
+            // /lines ends a single value with a line break too
+            if I.on(b, 3), data.anyBlock == nil, data.type != .binary { bytes.append(10) }
             if I.on(b, 6), let n = Numeric.int32(I.stack[b + 7]) { bytes = bytes.prefix(Swift.max(0, Int(n))) }
             if I.on(b, 8), let at = Numeric.int32(I.stack[b + 9]) {
                 // /seek writes in place, keeping what is around it
@@ -165,7 +167,11 @@ extension Natives {
         }
         I.def("delete", "file") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             guard let s = I.stack[b].anyString else { return .logic(false) }
-            return .logic((try? FileManager.default.removeItem(atPath: I.localPath(s.string))) != nil)
+            // one file, or one empty folder: never a tree (as upstream's C remove())
+            let path = I.localPath(s.string)
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else { return .logic(false) }
+            return .logic((isDir.boolValue ? rmdir(path) : unlink(path)) == 0)
         }
         I.def("size?", "file") { (I: Interpreter, b: Int) throws(Signal) -> Value in
             guard let s = I.stack[b].anyString,

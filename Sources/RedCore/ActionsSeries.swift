@@ -415,12 +415,25 @@ extension Natives {
             if case .image(let img, let h) = I.stack[b] { return .image(img, try ImageOps.change(I, img, head: h, I.stack[b + 1])) }
             let s = try I.needSeries(I.stack[b])
             let dup: Int? = I.on(b, 5) ? Numeric.int32(I.stack[b + 6]).map { Int($0) } : nil
-            // measure what will be written by inserting into a scratch series of the same kind
+            // What will be written is built (and checked) first, in a scratch series of the same
+            // kind: the value may be the target itself, and a bad value must leave the target alone.
             let scratch: SeriesRef
+            let material: Value
             switch s {
-            case .block(let t, _): scratch = .block(t, Series(BlockBuffer()))
-            case .text(let t, _): scratch = .text(t, Str(StringBuffer()))
-            case .bin: scratch = .bin(Bin(BinaryBuffer()))
+            case .block(let t, let target):
+                let buf = BlockBuffer()
+                buf.elementType = target.buf.elementType
+                buf.elementBits = target.buf.elementBits
+                scratch = .block(t, Series(buf))
+                material = .block(Series(buf))
+            case .text(let t, _):
+                let buf = StringBuffer()
+                scratch = .text(t, Str(buf))
+                material = .string(Str(buf))
+            case .bin:
+                let buf = BinaryBuffer()
+                scratch = .bin(Bin(buf))
+                material = .binary(Bin(buf))
             }
             let n = try I.insertValue(scratch, at: 0, I.stack[b + 1], part: nil, only: I.on(b, 4), dup: dup, action: "insert")
             var replaced = n
@@ -436,7 +449,7 @@ extension Natives {
                 }
             }
             try I.removeRange(s, at: start, count: Swift.min(replaced, Swift.max(0, s.count - start)), action: "remove")
-            try I.insertValue(s, at: start, I.stack[b + 1], part: nil, only: I.on(b, 4), dup: dup, action: "insert")
+            if n > 0 { try I.insertValue(s, at: Swift.min(start, s.count), material, part: nil, only: false, dup: nil, action: "insert") }
             return s.at(start + n)
         }
 
@@ -704,7 +717,11 @@ extension Natives {
             switch s {
             case .block(_, let t):
                 try SeriesOps.rearrange(I, t.buf, action: "reverse", done: "reversed", index: lo, part: n) { () throws(Signal) in
-                    t.buf.cells.replaceSubrange(lo..<hi, with: reversed(Array(t.buf.cells[lo..<hi])[...]))
+                    // (the owner's handler may have shrunk the series meanwhile)
+                    let l = Swift.min(lo, t.buf.cells.count)
+                    var h = Swift.min(hi, t.buf.cells.count)
+                    h -= (h - l) % skip
+                    if h > l { t.buf.cells.replaceSubrange(l..<h, with: reversed(Array(t.buf.cells[l..<h])[...])) }
                 }
             case .text(_, let t): t.buf.s.replaceSubrange(lo..<hi, with: reversed(Array(t.buf.s[lo..<hi])[...]))
             case .bin(let t): t.buf.bytes.replaceSubrange(lo..<hi, with: reversed(Array(t.buf.bytes[lo..<hi])[...]))
@@ -881,11 +898,12 @@ extension Natives {
                     for (k, item) in items.enumerated() where lo + k < t.buf.cells.count { t.buf.cells[lo + k] = item }
                 }
             case .text(_, let t):
-                for (k, item) in items.enumerated() {
+                // (a comparator function may have shrunk the series meanwhile)
+                for (k, item) in items.enumerated() where lo + k < t.buf.s.count {
                     if case .char(let c) = item { t.buf.s[lo + k] = c }
                 }
             case .bin(let t):
-                for (k, item) in items.enumerated() {
+                for (k, item) in items.enumerated() where lo + k < t.buf.bytes.count {
                     if case .integer(let c) = item { t.buf.bytes[lo + k] = UInt8(truncatingIfNeeded: c) }
                 }
             }

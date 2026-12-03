@@ -137,10 +137,13 @@ public final class ImageObject {
     public var pixels: ContiguousArray<UInt8>
     /// Bumped on every pixel change, so renderers can cache converted bitmaps.
     public var version = 0
+    /// Most pixels an image may have (a bigger request is an error, not an allocation attempt).
+    public static let maxPixels = 100_000_000
+
     public init(width: Int, height: Int) {
-        self.width = width
-        self.height = height
-        pixels = ContiguousArray(repeating: 255, count: Swift.max(0, width * height * 4))
+        self.width = Swift.max(0, width)
+        self.height = Swift.max(0, height)
+        pixels = ContiguousArray(repeating: 255, count: self.width * self.height * 4)
     }
 }
 

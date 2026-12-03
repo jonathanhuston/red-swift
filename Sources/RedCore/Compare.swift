@@ -66,6 +66,10 @@ public enum Compare {
         case (.map(let x), .map(let y)):
             if x === y { return true }
             guard x.keys.count == y.keys.count else { return false }
+            let pair = (ObjectIdentifier(x), ObjectIdentifier(y))
+            if inProgress.contains(where: { $0.0 == pair.0 && $0.1 == pair.1 }) { return true }
+            inProgress.append(pair)
+            defer { inProgress.removeLast() }
             for (i, k) in x.keys.enumerated() {
                 guard let j = y.keys.firstIndex(where: { strictKeyEqual($0, k) }) else { return false }
                 if !equal(x.values[i], y.values[j]) { return false }
@@ -74,6 +78,11 @@ public enum Compare {
         case (.object(let x), .object(let y)), (.error(let x), .error(let y)):
             if x === y { return true }
             guard x.count == y.count else { return false }
+            // objects that refer to each other: a pair already being compared counts as equal
+            let pair = (ObjectIdentifier(x), ObjectIdentifier(y))
+            if inProgress.contains(where: { $0.0 == pair.0 && $0.1 == pair.1 }) { return true }
+            inProgress.append(pair)
+            defer { inProgress.removeLast() }
             for i in 0..<x.count {
                 if !Symbols.same(x.syms[i], y.syms[i]) || !equal(x.values[i], y.values[i]) { return false }
             }

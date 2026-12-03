@@ -163,7 +163,10 @@ extension Natives {
             switch I.stack[b] {
             case .integer(let i): return .logic(i & 1 == 0)
             case .char(let c): return .logic(c & 1 == 0)
-            case .float(let f), .percent(let f), .time(let f): return .logic(Int64(f.rounded(.towardZero)) & 1 == 0)
+            case .float(let f), .percent(let f), .time(let f):
+                guard f.isFinite else { throw I.error("script", "invalid-arg", I.stack[b]) }
+                // (beyond 2^53 every double is an even whole number)
+                return .logic(Swift.abs(f) >= 9.0e15 || Int64(f.rounded(.towardZero)) & 1 == 0)
             case .money(let m): return .logic((m.magnitude / MoneyObject.scale) % 2 == 0)
             default: throw I.error("script", "invalid-arg", I.stack[b])
             }
@@ -172,7 +175,9 @@ extension Natives {
             switch I.stack[b] {
             case .integer(let i): return .logic(i & 1 != 0)
             case .char(let c): return .logic(c & 1 != 0)
-            case .float(let f), .percent(let f), .time(let f): return .logic(Int64(f.rounded(.towardZero)) & 1 != 0)
+            case .float(let f), .percent(let f), .time(let f):
+                guard f.isFinite else { throw I.error("script", "invalid-arg", I.stack[b]) }
+                return .logic(Swift.abs(f) < 9.0e15 && Int64(f.rounded(.towardZero)) & 1 != 0)
             case .money(let m): return .logic((m.magnitude / MoneyObject.scale) % 2 != 0)
             default: throw I.error("script", "invalid-arg", I.stack[b])
             }
@@ -462,7 +467,8 @@ extension Natives {
                 switch s {
                 case .block(_, let t):
                     try SeriesOps.rearrange(I, t.buf, action: "random", done: "randomized", index: lo, part: n) { () throws(Signal) in
-                        var i = n - 1
+                        // (the owner's handler may have shrunk the series meanwhile)
+                        var i = Swift.min(n, t.buf.cells.count - lo) - 1
                         while i > 0 {
                             let j = Int(I.rng.below(UInt64(i + 1)))
                             t.buf.cells.swapAt(lo + i, lo + j)

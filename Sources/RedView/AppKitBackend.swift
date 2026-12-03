@@ -655,14 +655,23 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             let r = try I.apply(awake, [.event(e)])
             return r.anyWord?.name.lowercased()
         } catch {
-            switch I.outcome(of: error) {
+            // (an event handler runs inside whatever called `view`: the frames below it stay as they are)
+            let outcome = I.outcome(of: error, resetStack: false)
+            switch outcome {
             case .failed(let text): print(text)
             case .quit(let status): exit(status)
+            case .halted:
+                // Ctrl-C: leave the event loop that is running and let the halt reach its caller
+                haltLoop = true
+                EventLoop.postQuit()
             default: break
             }
             return nil
         }
     }
+
+    /// Set when a halt (Ctrl-C) interrupted an event handler; the event loop then ends with it.
+    var haltLoop = false
 
     @objc private func buttonAction(_ sender: NSButton) {
         guard let face = faces[sender.tag] else { return }
@@ -689,6 +698,10 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         interpreter = I
         EventLoop.ensureApp(regular: !headless)
         let exit = EventLoop.run(noWait: noWait, activate: !noWait && !headless)
+        if haltLoop {
+            haltLoop = false
+            throw .halt
+        }
         return exit != .idle || noWait
     }
 
