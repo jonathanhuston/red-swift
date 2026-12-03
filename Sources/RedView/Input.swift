@@ -149,6 +149,19 @@ extension AppKitBackend {
         }
     }
 
+    /// Chooses a menu-bar item by its Red id, as if the person had picked it (for scripted checks).
+    public func pickMenu(_ id: String) -> Bool {
+        func find(_ menu: NSMenu) -> NSMenuItem? {
+            for item in menu.items {
+                if let name = item.representedObject as? String, name.lowercased() == id.lowercased() { return item }
+                if let sub = item.submenu, let hit = find(sub) { return hit }
+            }
+            return nil
+        }
+        guard let main = NSApp.mainMenu, let item = find(main), let action = item.action else { return false }
+        return NSApp.sendAction(action, to: item.target, from: item)
+    }
+
     // MARK: Request dialogs
 
     func requestFile(title: String?, name: String?, filters: [String], save: Bool, multi: Bool) -> Value {

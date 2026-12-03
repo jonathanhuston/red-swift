@@ -120,9 +120,29 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 - Checked by piping input: expressions, a multi-line function, an error, `help first`, `view/no-wait [...]` followed by reading the window's faces and `unview`.
 - Not yet done from M7's REPL list: Ctrl-C to halt a running evaluation.
 
+## M6 — general GUI apps
+
+- Widgets (`Widgets.swift`): `area` (`NSTextView` in a scroll view), `text-list` (`NSTableView`), `drop-list` (`NSPopUpButton`), `drop-down` (`NSComboBox`), `slider`, `progress`, `scroller`, `calendar` (`NSDatePicker`), `tab-panel` (segmented control over the panes), `group-box` (drawn frame and title), password fields and field hints, `image` facet painting. `text` faces report clicks. Button titles use nearly the full button width (`RedButtonCell`), because VID sizes buttons for the narrower bezel insets of older macOS.
+- Events (`Input.swift`): `key-down`/`key`/`key-up` with chars or key words, `over` on enter/leave (every move for `all-over` and draggable faces), `focus`/`unfocus`, `change`/`select`/`enter` from the widgets, window `move`/`resize`/`resizing` with offset and size written back, focus from `window/selected` (`set-focus`).
+- Menus: a window's `menu` block becomes menu-bar items, other faces get context menus; picking sends a `menu` event with the id.
+- Dialogs: `alert` (upstream's VID modal, nested loop), `request-file` and `request-dir` (native panels).
+- User scripts: `#if`/`#either`/`#switch config/...`, `#include` (from disk, relative to the script), `#do` and `#do keep` are resolved; `expand-directives` exists so upstream's `do %file` works; a script runs with its own folder as the current directory.
+- Scripted input for checks: `--events` also takes `type text` (`\n` for Return), `drag x1,y1 x2,y2` and `menu id`; input and snapshots act on the newest window.
+- **Verified with real input** (`click`/`type`/`drag`/`menu` events, output read back): check, radio, field typing with change and enter, slider, list selection, tab switching and a button inside the second tab, key events on a base face after `set-focus`, a button relabelling itself, a text face's click actor, a `loose` face dragged by exactly the drag distance (`on-drop`), a window resized from Red firing `on-resize`, `alert` opened and dismissed, menu items including a nested one, and `unview` from a button.
+- **Demo scripts** from `red/tests` run without errors and were captured headlessly: `vid.red` … `vid6.red`, `react-test.red` … `react-test6.red`, `modal.red`, `tabbing.red`, `dyn-gui.red`, `events-flow.red`, `view-test.red` (950 lines: lists, area, tabs, calendar, a Draw canvas), `matrix-test.red`, `shield.red`, `font-weight-demo.red`. `demo.red` is a console script and prints its ASCII art. I inspected the screenshots of `vid.red`, `vid2.red` and `view-test.red`.
+- Tests: `swift test` → 27 passed; upstream headless View tests 278/279.
+- M6 complete.
+
+### Rulings
+
+- Ruling: `base-self-test.red` is dropped from the M6 gate — upstream wraps the whole file in `system/platform = 'Windows` ("currently these tests are hopeless on MacOS"), so nothing in it runs here.
+- Ruling: `tab-panel` and `group-box` are custom views rather than `NSTabView`/`NSBox` — Red positions their children relative to the face, which those AppKit containers would offset — cost if wrong: they look slightly less native.
+- Ruling: upstream's macOS path creates a tab-panel's panes before the tab-panel itself; the backend adopts the already-made pane views when the tab-panel is created.
+- Ruling: pointing at a real menu or an open drop-list was not scripted (they run a modal tracking loop that swallows the posted events); menus were checked by picking items by id, drop-lists by rendering only. Hover (`over`) and the file/folder panels were not exercised.
+- Not done from the M6 list: `request-font`, `camera`, live key events inside `field`/`area` (they report `change`, `enter`, `focus`, `unfocus`), window flags `modal`/`popup`/`no-min`/`no-max` beyond title and resize.
+
 ## Not started
 
-- M6 (remaining widgets: area, text-list, drop-list, drop-down, slider, progress, group-box, tab-panel, calendar, scroller; keyboard, focus, `over`, menus, dialogs, drag).
 - M7 (CLI breadth: `ask`/`input`, `call`, HTTP, JSON/CSV, checksums, compression, clipboard, full `date!`, upstream preprocessor for user scripts).
 - M8 (Draw gradients/patterns/shape, image codecs, rich-text, `vector!`, `money!` arithmetic, indexed `hash!`).
 - M9 (hardening against the whole unit suite, `do/trace`).

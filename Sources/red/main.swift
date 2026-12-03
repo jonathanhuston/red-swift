@@ -121,14 +121,33 @@ if let path = args.first {
             var at = 0.3
             for step in script.split(separator: ";") {
                 let parts = step.split(separator: " ")
-                guard parts.count == 2 else { continue }
+                guard parts.count >= 2 else { continue }
                 if parts[0] == "wait" {
                     at += Double(parts[1]) ?? 0
+                } else if parts[0] == "menu" {
+                    let id = String(parts[1])
+                    let t = Timer(timeInterval: at, repeats: false) { _ in
+                        MainActor.assumeIsolated {
+                            if ViewBoot.appKit?.pickMenu(id) != true { print("menu item not found: \(id)") }
+                        }
+                    }
+                    RunLoop.main.add(t, forMode: .default)
+                    at += 0.2
                 } else if parts[0] == "type" {
                     // "type hello" or "type hello\n" (a trailing \n presses Return)
                     let text = String(parts[1]).replacingOccurrences(of: "\\n", with: "\n")
                     let t = Timer(timeInterval: at, repeats: false) { _ in
                         MainActor.assumeIsolated { ViewBoot.appKit?.postKeys(text) }
+                    }
+                    RunLoop.main.add(t, forMode: .default)
+                    at += 0.3
+                } else if parts[0] == "drag", parts.count == 3 {
+                    // "drag 30,30 120,80"
+                    let a = parts[1].split(separator: ",").compactMap { Double($0) }
+                    let b = parts[2].split(separator: ",").compactMap { Double($0) }
+                    guard a.count == 2, b.count == 2 else { continue }
+                    let t = Timer(timeInterval: at, repeats: false) { _ in
+                        MainActor.assumeIsolated { ViewBoot.appKit?.postDrag(fromX: a[0], fromY: a[1], toX: b[0], toY: b[1]) }
                     }
                     RunLoop.main.add(t, forMode: .default)
                     at += 0.3

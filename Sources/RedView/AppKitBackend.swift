@@ -102,6 +102,27 @@ class RedBaseView: NSView {
     }
 }
 
+/// A `text` face: a label that still reports mouse clicks (its default actor is on-down).
+final class RedLabel: NSTextField {
+    weak var backend: AppKitBackend?
+    var face: Context?
+
+    private func point(_ event: NSEvent) -> (Int, Int) {
+        let p = convert(event.locationInWindow, from: nil)
+        return (Int(p.x), isFlipped ? Int(p.y) : Int(bounds.height - p.y))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let backend, let face, backend.isEnabled(face) else { return }
+        backend.send(event.clickCount == 2 ? "dbl-click" : "down", face: face, offset: point(event), flags: backend.flags(event) | EventObject.down)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let backend, let face, backend.isEnabled(face) else { return }
+        backend.send("up", face: face, offset: point(event), flags: backend.flags(event))
+    }
+}
+
 /// A push-button cell whose title may use nearly the whole width. Upstream's VID sizes buttons
 /// for the narrow bezel insets of older macOS; with today's wider insets labels would be clipped.
 final class RedButtonCell: NSButtonCell {
@@ -382,7 +403,9 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             }
             view = b
         case "text":
-            let t = NSTextField(labelWithString: "")
+            let t = RedLabel(labelWithString: "")
+            t.backend = self
+            t.face = face
             t.frame = frame
             t.isBezeled = false
             t.drawsBackground = false
@@ -668,12 +691,17 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
 
     public func exitEventLoop() { EventLoop.postQuit() }
 
+    /// Open windows, most recently created first (scripted input and snapshots act on the newest).
+    private func newestWindowFirst() -> [NSObject] {
+        objects.filter { $0.value is NSWindow }.sorted { $0.key > $1.key }.map { $0.value }
+    }
+
     // MARK: Scripted input
 
     /// Posts a real mouse click (down and up events) into the first window at a point given in
     /// its content area, top-left origin. Used to exercise the full event path without a person.
     public func postClick(x: Double, y: Double) {
-        for obj in objects.values {
+        for obj in newestWindowFirst() {
             guard let win = obj as? NSWindow, let content = win.contentView else { continue }
             let location = NSPoint(x: x, y: Double(content.bounds.height) - y)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -688,9 +716,33 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         }
     }
 
+    /// Posts a mouse drag from one content point to another (down, a few moves, up).
+    public func postDrag(fromX: Double, fromY: Double, toX: Double, toY: Double) {
+        for obj in newestWindowFirst() {
+            guard let win = obj as? NSWindow, let content = win.contentView else { continue }
+            let height = Double(content.bounds.height)
+            func post(_ type: NSEvent.EventType, _ x: Double, _ y: Double) {
+                if let e = NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: height - y), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1)
+                {
+                    NSApp.postEvent(e, atStart: false)
+                }
+            }
+            post(.leftMouseDown, fromX, fromY)
+            for step in 1...4 {
+                let t = Double(step) / 4
+                post(.leftMouseDragged, fromX + (toX - fromX) * t, fromY + (toY - fromY) * t)
+            }
+            post(.leftMouseUp, toX, toY)
+            return
+        }
+    }
+
     /// Posts key presses for each character of `text` to the first window ("\n" is Return).
     public func postKeys(_ text: String) {
-        for obj in objects.values {
+        for obj in newestWindowFirst() {
             guard let win = obj as? NSWindow else { continue }
             for ch in text {
                 let isReturn = ch == "\n"
@@ -713,7 +765,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
 
     /// PNG data of the first open window's content, for checks from scripts and tests.
     public func snapshot() -> Data? {
-        for obj in objects.values {
+        for obj in newestWindowFirst() {
             guard let win = obj as? NSWindow, let view = win.contentView else { continue }
             view.layoutSubtreeIfNeeded()
             guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
