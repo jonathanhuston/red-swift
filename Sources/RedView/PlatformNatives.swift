@@ -8,12 +8,24 @@ public enum ViewBoot {
         Interpreter.viewBooter = { I, engine in boot(I, engine: engine) }
     }
 
+    /// Windows are built and drawn but never shown (for scripted checks).
+    public static var headless = false
+    /// The AppKit backend in use, when the native engine was booted.
+    public private(set) static var appKit: AppKitBackend?
+
     public static func boot(_ I: Interpreter, engine: String) {
         if I.viewBooted { return }
         I.viewBooted = true
         I.guiEngine = engine
         let backend: ViewBackend = engine == "test" ? TestBackend() : makeNativeBackend()
         register(I, backend)
+        if engine != "test" {
+            // as upstream: `wait` sleeps, then handles what is queued in one pass
+            I.waitHook = { (I: Interpreter, seconds: Double) throws(Signal) -> Void in
+                if seconds > 0 { Thread.sleep(forTimeInterval: seconds) }
+                _ = try backend.doEvents(I, noWait: true)
+            }
+        }
         I.bootFile("modules/view/view.red")
         // draw.red is Red/System upstream; its one Red-level function is defined here
         I.bootSource(
@@ -32,8 +44,12 @@ public enum ViewBoot {
             """)
     }
 
-    /// The backend used for real windows (AppKit arrives in milestone M4).
-    static func makeNativeBackend() -> ViewBackend { TestBackend() }
+    static func makeNativeBackend() -> ViewBackend {
+        let b = AppKitBackend()
+        b.headless = headless
+        appKit = b
+        return b
+    }
 
     private static func faceArg(_ I: Interpreter, _ v: Value) throws(Signal) -> Context {
         guard case .object(let c) = v else { throw I.error("script", "invalid-arg", v) }

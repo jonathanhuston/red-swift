@@ -7,6 +7,29 @@ ViewBoot.install()
 
 var args = Array(CommandLine.arguments.dropFirst())
 
+// options that may come before a script: --headless, --snapshot file.png, --after seconds
+var snapshotPath: String?
+var snapshotAfter = 1.0
+/// Scripted input: "click 170,210; wait 0.5; click 70,405"
+var scriptedEvents: String?
+while let first = args.first, first.hasPrefix("--") {
+    if first == "--headless" {
+        ViewBoot.headless = true
+        args.removeFirst()
+    } else if first == "--snapshot", args.count >= 2 {
+        snapshotPath = args[1]
+        args.removeFirst(2)
+    } else if first == "--events", args.count >= 2 {
+        scriptedEvents = args[1]
+        args.removeFirst(2)
+    } else if first == "--after", args.count >= 2 {
+        snapshotAfter = Double(args[1]) ?? 1.0
+        args.removeFirst(2)
+    } else {
+        break
+    }
+}
+
 func usage() {
     print("""
         usage: red [file.red [args...]]     run a script, or start the console with no file
@@ -88,6 +111,40 @@ if let path = args.first {
     if head.contains("Needs:") && head.range(of: "View", options: .caseInsensitive) != nil {
         ViewBoot.boot(I, engine: head.contains("GUI-engine: 'test") ? "test" : "native")
         for p in I.bootProblems { print("boot: \(p)") }
+        if let script = scriptedEvents {
+            // each step fires from a timer, so it arrives through the normal event loop
+            var at = 0.3
+            for step in script.split(separator: ";") {
+                let parts = step.split(separator: " ")
+                guard parts.count == 2 else { continue }
+                if parts[0] == "wait" {
+                    at += Double(parts[1]) ?? 0
+                } else if parts[0] == "click" {
+                    let xy = parts[1].split(separator: ",").compactMap { Double($0) }
+                    guard xy.count == 2 else { continue }
+                    let t = Timer(timeInterval: at, repeats: false) { _ in
+                        MainActor.assumeIsolated { ViewBoot.appKit?.postClick(x: xy[0], y: xy[1]) }
+                    }
+                    RunLoop.main.add(t, forMode: .default)
+                    at += 0.15
+                }
+            }
+        }
+        if let path = snapshotPath {
+            // write a PNG of the first window after a delay, then leave
+            let t = Timer(timeInterval: snapshotAfter, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    if let data = ViewBoot.appKit?.snapshot() {
+                        try? data.write(to: URL(fileURLWithPath: path))
+                        print("snapshot written to \(path)")
+                    } else {
+                        print("snapshot: no window to capture")
+                    }
+                    exit(0)
+                }
+            }
+            RunLoop.main.add(t, forMode: .default)
+        }
     }
     exit(finish(I.execute(String(decoding: data, as: UTF8.self), isScript: true), echo: false) ?? 0)
 }

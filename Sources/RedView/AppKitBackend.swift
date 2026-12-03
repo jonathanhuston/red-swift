@@ -1,0 +1,565 @@
+import AppKit
+import RedCore
+
+/// A flipped view that paints a `base`-like face: background colour, image, text, then Draw.
+final class RedBaseView: NSView {
+    weak var backend: AppKitBackend?
+    var face: Context?
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let backend, let face else { return }
+        backend.paint(face, in: bounds)
+    }
+
+    private func point(_ event: NSEvent) -> (Int, Int) {
+        let p = convert(event.locationInWindow, from: nil)
+        return (Int(p.x), Int(p.y))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let backend, let face else { return }
+        if !backend.isEnabled(face) { return }
+        let type = event.clickCount == 2 ? "dbl-click" : "down"
+        backend.send(type, face: face, offset: point(event), flags: backend.flags(event) | EventObject.down)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let backend, let face else { return }
+        if !backend.isEnabled(face) { return }
+        backend.send("up", face: face, offset: point(event), flags: backend.flags(event))
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let backend, let face else { return }
+        backend.send("alt-down", face: face, offset: point(event), flags: backend.flags(event) | EventObject.altDown)
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        guard let backend, let face else { return }
+        backend.send("alt-up", face: face, offset: point(event), flags: backend.flags(event))
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard let backend, let face else { return }
+        backend.send("wheel", face: face, offset: point(event), flags: backend.flags(event), picked: .float(Double(event.scrollingDeltaY)))
+    }
+}
+
+/// The native backend: Red faces as AppKit windows and views, following upstream's macOS backend
+/// (modules/view/backends/macOS) for class choices, coordinates and font sizing.
+public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
+    public let name = "appkit"
+    public let version: Tuple
+    weak var interpreter: Interpreter?
+    /// With `headless`, windows are created and drawn but never put on screen.
+    public var headless = false
+
+    private var nextHandle = 1000
+    private var objects: [Int: NSObject] = [:]
+    private var faces: [Int: Context] = [:]
+    private var timers: [Int: Timer] = [:]
+    private var awake: Value?
+
+    public override init() {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        version = Tuple([UInt8(clamping: v.majorVersion), UInt8(clamping: v.minorVersion), UInt8(clamping: v.patchVersion)])
+        super.init()
+    }
+
+    // MARK: Screens
+
+    public func screens() -> [(x: Int, y: Int, width: Int, height: Int, scale: Double, handle: Int)] {
+        let all = NSScreen.screens
+        guard let main = all.first else { return [(0, 0, 1440, 900, 1.0, 1)] }
+        let mainHeight = main.frame.height
+        return all.enumerated().map { i, s in
+            let f = s.frame
+            let scale = Double(s.backingScaleFactor)
+            // top-left origin, sizes in pixels (Red divides by the scale again)
+            return (Int(f.minX), Int(mainHeight - f.maxY), Int(f.width * scale), Int(f.height * scale), scale, i + 1)
+        }
+    }
+
+    public func currentScreen() -> Int { 1 }
+
+    public func systemFont() -> (name: String, size: Int) {
+        let f = NSFont.systemFont(ofSize: 0)
+        return (f.familyName ?? "Helvetica", Int(f.pointSize * 0.75 + 0.5))
+    }
+
+    // MARK: Facet helpers
+
+    func color(_ v: Value) -> NSColor? {
+        guard case .tuple(let t) = v, t.count >= 3 else { return nil }
+        let a: CGFloat = t.count >= 4 ? CGFloat(255 - Int(t[3])) / 255 : 1
+        return NSColor(srgbRed: CGFloat(t[0]) / 255, green: CGFloat(t[1]) / 255, blue: CGFloat(t[2]) / 255, alpha: a)
+    }
+
+    func isEnabled(_ face: Context) -> Bool { Face.get(face, "enabled?").isTruthy }
+
+    func text(_ face: Context) -> String {
+        Face.get(face, "text").anyString?.string ?? ""
+    }
+
+    private func pair(_ v: Value) -> (CGFloat, CGFloat) {
+        switch v {
+        case .pair(let x, let y): return (CGFloat(x), CGFloat(y))
+        case .point2D(let x, let y): return (CGFloat(x), CGFloat(y))
+        default: return (0, 0)
+        }
+    }
+
+    /// The font, colour and alignment a face asks for (upstream scales Red sizes by 94/72).
+    func textAttributes(_ face: Context) -> (font: NSFont, color: NSColor?, align: NSTextAlignment?, vAlign: String?) {
+        var font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        var color: NSColor?
+        if case .object(let f) = Face.get(face, "font") {
+            var size = font.pointSize
+            if let n = Numeric.double(Face.get(f, "size")) { size = CGFloat(n) * 94 / 72 }
+            var traits: NSFontDescriptor.SymbolicTraits = []
+            var styles: [String] = []
+            switch Face.get(f, "style") {
+            case .word(let w): styles = [w.name.lowercased()]
+            case .block(let b): styles = b.buf.cells.compactMap { $0.anyWord?.name.lowercased() }
+            default: break
+            }
+            if styles.contains("bold") { traits.insert(.bold) }
+            if styles.contains("italic") { traits.insert(.italic) }
+            var base = NSFont.systemFont(ofSize: size)
+            if let name = Face.get(f, "name").anyString?.string, let named = NSFont(name: name, size: size) ?? NSFontManager.shared.font(withFamily: name, traits: [], weight: 5, size: size) {
+                base = named
+            }
+            if !traits.isEmpty {
+                let d = base.fontDescriptor.withSymbolicTraits(traits)
+                base = NSFont(descriptor: d, size: size) ?? base
+            }
+            font = base
+            color = self.color(Face.get(f, "color"))
+        }
+        var align: NSTextAlignment?
+        var vAlign: String?
+        if case .object(let p) = Face.get(face, "para") {
+            switch Face.get(p, "align").anyWord?.name.lowercased() {
+            case "left": align = .left
+            case "center": align = .center
+            case "right": align = .right
+            default: break
+            }
+            vAlign = Face.get(p, "v-align").anyWord?.name.lowercased()
+        }
+        return (font, color, align, vAlign)
+    }
+
+    public func sizeText(_ I: Interpreter, face: Context, text: String?) -> (width: Double, height: Double) {
+        let attrs = textAttributes(face)
+        let s = NSAttributedString(string: text ?? self.text(face), attributes: [.font: attrs.font])
+        let size = s.size()
+        return (Double(ceil(size.width)), Double(ceil(size.height)))
+    }
+
+    private func attributed(_ face: Context, defaultAlign: NSTextAlignment) -> NSAttributedString {
+        let a = textAttributes(face)
+        let style = NSMutableParagraphStyle()
+        style.alignment = a.align ?? defaultAlign
+        var attrs: [NSAttributedString.Key: Any] = [.font: a.font, .paragraphStyle: style]
+        attrs[.foregroundColor] = a.color ?? NSColor.black
+        return NSAttributedString(string: text(face), attributes: attrs)
+    }
+
+    // MARK: Painting base faces
+
+    func paint(_ face: Context, in bounds: NSRect) {
+        if let c = color(Face.get(face, "color")) {
+            c.setFill()
+            bounds.fill()
+        }
+        if Face.type(face) == "base", !text(face).isEmpty {
+            let a = textAttributes(face)
+            let s = attributed(face, defaultAlign: .center)
+            let size = s.size()
+            // centred both ways unless a para asks otherwise (then the vertical default is top)
+            var y = (bounds.height - size.height) / 2
+            if case .object = Face.get(face, "para") {
+                switch a.vAlign {
+                case "middle": break
+                case "bottom": y = bounds.height - size.height
+                default: y = 0
+                }
+            }
+            s.draw(in: NSRect(x: 0, y: y, width: bounds.width, height: size.height))
+        }
+        if case .block(let cmds) = Face.get(face, "draw"), let I = interpreter, let ctx = NSGraphicsContext.current?.cgContext {
+            DrawRenderer.render(I, cmds, in: ctx, size: bounds.size)
+        }
+    }
+
+    // MARK: Creating views
+
+    public func makeView(_ I: Interpreter, face: Context, parent: Int) throws(Signal) -> Int {
+        interpreter = I
+        EventLoop.ensureApp(regular: !headless)
+        NSApp.appearance = NSAppearance(named: .aqua)
+        nextHandle += 1
+        let handle = nextHandle
+        let type = Face.type(face)
+        let (x, y) = pair(Face.get(face, "offset"))
+        let (w, h) = pair(Face.get(face, "size"))
+        let frame = NSRect(x: x, y: y, width: w, height: h)
+
+        if type == "window" {
+            let screenHeight = NSScreen.screens.first?.frame.height ?? 900
+            var mask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
+            var flags: [String] = []
+            switch Face.get(face, "flags") {
+            case .word(let fw): flags = [fw.name.lowercased()]
+            case .block(let b): flags = b.buf.cells.compactMap { $0.anyWord?.name.lowercased() }
+            default: break
+            }
+            if flags.contains("resize") { mask.insert(.resizable) }
+            if flags.contains("no-title") || flags.contains("no-border") { mask = [.borderless] }
+            let rect = NSRect(x: x, y: screenHeight - y - h, width: w, height: h)
+            let win = NSWindow(contentRect: rect, styleMask: mask, backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            win.title = text(face)
+            win.delegate = self
+            let content = RedBaseView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+            content.backend = self
+            content.face = face
+            win.contentView = content
+            if let c = color(Face.get(face, "color")) { win.backgroundColor = c }
+            objects[handle] = win
+            faces[handle] = face
+            return handle
+        }
+
+        let view: NSView
+        switch type {
+        case "button", "toggle", "check", "radio":
+            let b = NSButton(frame: frame)
+            b.target = self
+            b.action = #selector(buttonAction(_:))
+            b.tag = handle
+            switch type {
+            case "check": b.setButtonType(.switch)
+            case "radio": b.setButtonType(.radio)
+            case "toggle": b.setButtonType(.pushOnPushOff)
+            default: b.setButtonType(.momentaryPushIn)
+            }
+            if type == "button" || type == "toggle" {
+                // upstream: rounded bezel when the VID rules gave the button a size class
+                var cls = ""
+                if case .block(let opts) = Face.get(face, "options"), let i = interpreterSelect(opts, "class") { cls = i }
+                switch cls {
+                case "mini":
+                    b.bezelStyle = .rounded
+                    b.controlSize = .mini
+                case "small":
+                    b.bezelStyle = .rounded
+                    b.controlSize = .small
+                case "regular":
+                    b.bezelStyle = .rounded
+                    b.controlSize = .regular
+                default:
+                    b.bezelStyle = .regularSquare
+                }
+            }
+            view = b
+        case "text":
+            let t = NSTextField(labelWithString: "")
+            t.frame = frame
+            t.isBezeled = false
+            t.drawsBackground = false
+            t.isEditable = false
+            t.isSelectable = false
+            view = t
+        case "field":
+            let t = NSTextField(frame: frame)
+            t.target = self
+            t.action = #selector(fieldAction(_:))
+            t.tag = handle
+            view = t
+        default:
+            let b = RedBaseView(frame: frame)
+            b.backend = self
+            b.face = face
+            view = b
+        }
+        objects[handle] = view
+        faces[handle] = face
+        apply(face, to: view, all: true)
+        if let win = objects[parent] as? NSWindow {
+            win.contentView?.addSubview(view)
+        } else if let p = objects[parent] as? NSView {
+            p.addSubview(view)
+        }
+        startTimer(handle, face)
+        return handle
+    }
+
+    private func interpreterSelect(_ block: Series, _ key: String) -> String? {
+        let cells = block.buf.cells
+        var i = block.head
+        while i + 1 < cells.count {
+            if let w = cells[i].anyWord, w.name.lowercased() == key { return cells[i + 1].anyWord?.name.lowercased() }
+            i += 1
+        }
+        return nil
+    }
+
+    /// Pushes a face's facets to its native view.
+    private func apply(_ face: Context, to view: NSView, all: Bool) {
+        let (x, y) = pair(Face.get(face, "offset"))
+        let (w, h) = pair(Face.get(face, "size"))
+        let frame = NSRect(x: x, y: y, width: w, height: h)
+        if view.frame != frame { view.frame = frame }
+        view.isHidden = !Face.get(face, "visible?").isTruthy
+        if let b = view as? NSButton {
+            b.attributedTitle = attributed(face, defaultAlign: .center)
+            b.isEnabled = isEnabled(face)
+            if Face.type(face) != "button" {
+                switch Face.get(face, "data") {
+                case .logic(let on): b.state = on ? .on : .off
+                default: b.state = .off
+                }
+            }
+        } else if let t = view as? NSTextField {
+            let a = textAttributes(face)
+            if t.isEditable {
+                if t.stringValue != text(face) { t.stringValue = text(face) }
+                t.font = a.font
+                if let c = a.color { t.textColor = c }
+                if let al = a.align { t.alignment = al }
+                t.isEnabled = isEnabled(face)
+            } else {
+                t.attributedStringValue = attributed(face, defaultAlign: .left)
+                if let c = color(Face.get(face, "color")) {
+                    t.drawsBackground = true
+                    t.backgroundColor = c
+                } else {
+                    t.drawsBackground = false
+                }
+            }
+        } else {
+            view.needsDisplay = true
+        }
+    }
+
+    public func updateView(_ I: Interpreter, face: Context) throws(Signal) {
+        guard case .block(let st) = Face.get(face, "state"), st.length >= 2, case .handle(let h) = st.buf.cells[st.head] else { return }
+        var mask: Int32 = 0
+        if case .integer(let m) = st.buf.cells[st.head + 1] { mask = m }
+        st.buf.cells[st.head + 1] = .integer(0)
+        if let win = objects[h.id] as? NSWindow {
+            win.title = text(face)
+            if let c = color(Face.get(face, "color")) { win.backgroundColor = c }
+            let (x, y) = pair(Face.get(face, "offset"))
+            let (w, hh) = pair(Face.get(face, "size"))
+            if mask & 0x6 != 0 {
+                let screenHeight = NSScreen.screens.first?.frame.height ?? 900
+                let rect = win.frameRect(forContentRect: NSRect(x: x, y: screenHeight - y - hh, width: w, height: hh))
+                win.setFrame(rect, display: true)
+            }
+            if mask & 0x200 != 0 {
+                if Face.get(face, "visible?").isTruthy {
+                    if !headless { win.makeKeyAndOrderFront(nil) }
+                } else {
+                    win.orderOut(nil)
+                }
+            }
+            win.contentView?.needsDisplay = true
+        } else if let view = objects[h.id] as? NSView {
+            apply(face, to: view, all: false)
+        }
+        if mask & 0x10000 != 0 { startTimer(h.id, face) }
+    }
+
+    public func onChangeFacet(
+        _ I: Interpreter, owner: Context, word: Sym, value: Value, action: Sym, new: Value, index: Int, part: Int
+    ) throws(Signal) {
+        try updateView(I, face: owner)
+    }
+
+    public func redraw(_ I: Interpreter, face: Context) {
+        if let h = Face.handle(face), let v = objects[h] as? NSView { v.needsDisplay = true }
+    }
+
+    public func showWindow(_ I: Interpreter, handle: Int) {
+        guard let win = objects[handle] as? NSWindow else { return }
+        if headless {
+            win.contentView?.layoutSubtreeIfNeeded()
+        } else {
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    public func destroyView(_ I: Interpreter, face: Context, empty: Bool) throws(Signal) {
+        for child in Face.pane(face) { try destroyView(I, face: child, empty: empty) }
+        guard let h = Face.handle(face) else { return }
+        timers[h]?.invalidate()
+        timers[h] = nil
+        if let win = objects[h] as? NSWindow {
+            win.delegate = nil
+            win.orderOut(nil)
+            win.close()
+            // destroying a window ends the innermost event loop, as upstream does
+            EventLoop.postQuit()
+        } else if let view = objects[h] as? NSView {
+            view.removeFromSuperview()
+        }
+        objects[h] = nil
+        faces[h] = nil
+        Face.setQuiet(face, "state", .none)
+    }
+
+    // MARK: Timers
+
+    private func startTimer(_ handle: Int, _ face: Context) {
+        timers[handle]?.invalidate()
+        timers[handle] = nil
+        var interval = 0.0
+        switch Face.get(face, "rate") {
+        case .integer(let n): if n > 0 { interval = 1.0 / Double(n) }
+        case .time(let t), .float(let t): interval = t
+        default: break
+        }
+        guard interval > 0 else { return }
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let face = self.faces[handle] else { return }
+                self.send("time", face: face)
+            }
+        }
+        RunLoop.main.add(t, forMode: .default)
+        RunLoop.main.add(t, forMode: .eventTracking)
+        timers[handle] = t
+    }
+
+    // MARK: Events
+
+    func flags(_ event: NSEvent) -> UInt32 {
+        var f: UInt32 = 0
+        let m = event.modifierFlags
+        if m.contains(.control) { f |= EventObject.control }
+        if m.contains(.shift) { f |= EventObject.shift }
+        if m.contains(.option) { f |= EventObject.alt }
+        if m.contains(.command) { f |= EventObject.command }
+        return f
+    }
+
+    private func windowFace(of face: Context) -> Value {
+        var f = face
+        var guardCount = 0
+        while Face.type(f) != "window", case .object(let p) = Face.get(f, "parent"), guardCount < 100 {
+            f = p
+            guardCount += 1
+        }
+        return Face.type(f) == "window" ? .object(f) : .none
+    }
+
+    /// Delivers an event to Red (`system/view/awake`). Returns the word the handlers answered with.
+    @discardableResult
+    func send(
+        _ type: String, face: Context, offset: (Int, Int)? = nil, flags: UInt32 = 0, key: Value = .none, picked: Value = .none
+    ) -> String? {
+        guard let I = interpreter else { return nil }
+        if awake == nil {
+            if case .value(let fn) = I.execute("get in system/view 'awake") { awake = fn }
+        }
+        guard let awake else { return nil }
+        let e = EventObject(type: Symbols.intern(type))
+        e.face = .object(face)
+        e.window = windowFace(of: face)
+        if let offset { e.offset = .pair(Int32(offset.0), Int32(offset.1)) }
+        e.flags = flags
+        e.key = key
+        e.picked = picked
+        do {
+            let r = try I.apply(awake, [.event(e)])
+            return r.anyWord?.name.lowercased()
+        } catch {
+            switch I.outcome(of: error) {
+            case .failed(let text): print(text)
+            case .quit(let status): exit(status)
+            default: break
+            }
+            return nil
+        }
+    }
+
+    @objc private func buttonAction(_ sender: NSButton) {
+        guard let face = faces[sender.tag] else { return }
+        let type = Face.type(face)
+        if type == "check" || type == "toggle" {
+            Face.setQuiet(face, "data", .logic(sender.state == .on))
+            send("change", face: face)
+        } else {
+            send("click", face: face)
+        }
+    }
+
+    @objc private func fieldAction(_ sender: NSTextField) {
+        guard let face = faces[sender.tag] else { return }
+        Face.setQuiet(face, "text", .str(sender.stringValue))
+        send("enter", face: face)
+    }
+
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        for (h, obj) in objects where obj === sender {
+            if let face = faces[h] { send("close", face: face) }
+        }
+        return false
+    }
+
+    // MARK: Event loop
+
+    public func doEvents(_ I: Interpreter, noWait: Bool) throws(Signal) -> Bool {
+        interpreter = I
+        EventLoop.ensureApp(regular: !headless)
+        let exit = EventLoop.run(noWait: noWait, activate: !noWait && !headless)
+        return exit != .idle || noWait
+    }
+
+    public func exitEventLoop() { EventLoop.postQuit() }
+
+    // MARK: Scripted input
+
+    /// Posts a real mouse click (down and up events) into the first window at a point given in
+    /// its content area, top-left origin. Used to exercise the full event path without a person.
+    public func postClick(x: Double, y: Double) {
+        for obj in objects.values {
+            guard let win = obj as? NSWindow, let content = win.contentView else { continue }
+            let location = NSPoint(x: x, y: Double(content.bounds.height) - y)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let e = NSEvent.mouseEvent(
+                    with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+                {
+                    NSApp.postEvent(e, atStart: false)
+                }
+            }
+            return
+        }
+    }
+
+    // MARK: Snapshots
+
+    /// PNG data of the first open window's content, for checks from scripts and tests.
+    public func snapshot() -> Data? {
+        for obj in objects.values {
+            guard let win = obj as? NSWindow, let view = win.contentView else { continue }
+            view.layoutSubtreeIfNeeded()
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            return rep.representation(using: .png, properties: [:])
+        }
+        return nil
+    }
+}
+
+/// Draw dialect rendering (filled in by milestone M5).
+enum DrawRenderer {
+    static func render(_ I: Interpreter, _ cmds: Series, in ctx: CGContext, size: CGSize) {}
+}

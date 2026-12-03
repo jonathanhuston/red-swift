@@ -77,3 +77,20 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 - Ruling: `base-self-test.red` is not in the M3 list (the plan has it in M6).
 - Ruling: compiled-body mode is decided per block by a flag set at load time on vendored function bodies (and their nested blocks), not by analysing which natives the compiler would inline — cost if wrong: a vendored function that passes a data block containing a local function call to something other than `do`/`do-safe` would not call it; none found so far.
 - Ruling: `Package.swift` targets macOS 15 — typed-throws function types need its runtime.
+
+## M4 — AppKit backend
+
+- `AppKitBackend.swift`: windows (flipped content view, close button sends a `close` event, flags `resize`/`no-title`/`no-border`), `base`-family faces as a custom flipped view (colour, centred text), `button`/`toggle`/`check`/`radio` as `NSButton` (rounded bezel when VID's rules assigned a size class, square otherwise; font colour through the attributed title), `text` and `field` as `NSTextField`. Fonts scale by 94/72 as upstream. The light appearance is forced, matching upstream's black default text.
+- Events reach Red through `system/view/awake` (`send`): click, down, up, dbl-click, alt-down/up, wheel, change, enter, close, time. `rate` facets drive timers. Destroying a window posts the quit message that ends the innermost loop, so nested `view` calls and `unview` behave as upstream.
+- `wait` sleeps and then pumps one pass, and `do-events/no-wait` runs one pass, as upstream's macOS backend.
+- CLI options for scripted checks: `--headless` (windows built and drawn, never shown), `--snapshot file.png --after seconds`, and `--events "click X,Y; wait S; ..."` which posts real mouse events into the window.
+- **Verified with `tictactoe.red` unmodified, in a real window with real mouse events:** a click on the centre square shows O; "Computer Move" answers with X; a second press plays both sides to "It's a tie!" with the half-second animation; "Again?" closes the window and opens a fresh game; "Quit" exits with status 0. Screenshots were inspected for each step. Commands:
+  - `red --events "click 170,210; wait 0.5; click 70,405; wait 1.5; click 70,405" --snapshot out.png --after 8 tictactoe.red`
+- Observed upstream quirk (reproduced faithfully, not a bug here): the macOS `Cancel-OK` rule swaps the OK button with whichever face is last in the window, not with the Cancel button, when other faces follow the buttons.
+- Tests: `swift test` → 27 passed (adds a headless render of the tictactoe window).
+- M4 complete.
+
+### Rulings
+
+- Ruling: scripted clicks need the window on screen — AppKit drops mouse events sent to a window that was never ordered in — so `--events` runs are not headless; the automated test covers rendering only, and the click path is verified by the command above.
+- Ruling: the snapshot is taken with a CLI option rather than `to-image`/`save` for now (image codecs are M8).
