@@ -114,3 +114,40 @@ func ticTacToeAIPlaysSensibly() throws {
     #expect(eval(#"winner? [["X" "X" "X"] ["" "O" ""] ["" "" ""]] "X""#) == "[1 2 3]")
     #expect(eval(#"find-empty-squares [["X" "" ""] ["" "O" ""] ["" "" ""]]"#) == "[2 3 4 6 7 8 9]")
 }
+
+/// The Othello sample's rules and AI, run without its window (everything above "; ---- main ----").
+@Test(.enabled(if: FileManager.default.fileExists(atPath: redCheckout + "/../othello/othello.red")))
+func othelloPlaysAFullGameHeadlessly() throws {
+    let text = try String(contentsOfFile: redCheckout + "/../othello/othello.red", encoding: .utf8)
+    guard let marker = text.range(of: "; ---- main ----") else {
+        Issue.record("main marker not found")
+        return
+    }
+    let I = Interpreter.booted()
+    var printed = ""
+    I.output = { printed += $0 }
+    // as in the game's own notes: `do` the text, header included (the word Red is a colour)
+    I.setGlobal("src", .str(String(text[..<marker.lowerBound])))
+    guard case .value = I.execute("do src") else {
+        Issue.record("the game's definitions did not load")
+        return
+    }
+    func eval(_ code: String) -> String {
+        switch I.execute(code) {
+        case .value(let v): return Molder.mold(v)
+        case .failed(let e): return e
+        default: return "stopped"
+        }
+    }
+    #expect(eval("valid-moves INIT-BOARD 1") == "[20 27 38 45]")
+    #expect(eval("flips-for INIT-BOARD 1 20") == "[28]")
+    let game = """
+        THINK-TIME: 0:0:0.01 MOVE-DELAY: 0:0:0 PASS-DELAY: 0:0:0
+        kinds/kind-1: "Computer" kinds/kind-2: "Computer"
+        random/seed 42 new-game n: 0
+        until [resume-at: now/precise - 0:0:1 tick n: n + 1 any [status/over? n > 300]]
+        reduce [status/over? status/count-1 + status/count-2 + count-stones board/square 3 n <= 300]
+        """
+    #expect(eval(game) == "[true 64 true]")
+    #expect(eval("find status/text \"wins\"") != "none" || eval("find status/text \"tie\"") != "none")
+}

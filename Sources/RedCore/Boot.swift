@@ -1,3 +1,5 @@
+import Foundation
+
 /// Start-up: datatypes, native specs read from upstream's natives.red and actions.red, the Swift
 /// implementations attached to them, then the Red-level environment files.
 extension Interpreter {
@@ -20,6 +22,11 @@ extension Interpreter {
         bootFile("environment/colors.red")
         bootFile("environment/functions.red")
         Natives.registerOverrides(self)
+        bootFile("environment/system.red")
+        finishSystemObject()
+        bootFile("environment/reactivity.red")
+        bootFile("environment/networking.red")
+        bootFile("environment/console/help.red")
     }
 
     /// Reads `name: make native! [[spec] #get-definition X]` forms and defines each name.
@@ -84,10 +91,12 @@ extension Interpreter {
     /// Loads one of the vendored Red files, resolves its directives and evaluates it. A failing
     /// top-level definition is reported and skipped rather than abandoning the whole file.
     func bootFile(_ file: String) {
-        guard let text = VendorLoader.source(file) else {
+        guard let raw = VendorLoader.source(file) else {
             bootProblems.append("missing vendored file \(file)")
             return
         }
+        let (text, patchProblems) = VendorPatches.apply(file, raw)
+        bootProblems.append(contentsOf: patchProblems)
         let buf: BlockBuffer
         do {
             buf = try Lexer(text).scanAll()
@@ -129,6 +138,40 @@ extension Interpreter {
                 catchDepth = 0
                 callNames.removeAll()
             }
+        }
+    }
+
+    /// Fills in the parts of `system` that upstream sets from Red/System or at compile time.
+    func finishSystemObject() {
+        guard case .object(let sys) = globalValue("system") else {
+            bootProblems.append("system object was not created")
+            return
+        }
+        func field(_ obj: Context, _ name: String) -> Int? {
+            let i = obj.find(Symbols.intern(name))
+            return i >= 0 ? Int(i) : nil
+        }
+        func sub(_ obj: Context, _ name: String) -> Context? {
+            if let i = field(obj, name), case .object(let c) = obj.values[i] { return c }
+            return nil
+        }
+        if let i = field(sys, "words") { sys.values[i] = .object(global) }
+        if let i = field(sys, "version") { sys.values[i] = .tuple(Tuple([0, 6, 6])) }
+        if let build = sub(sys, "build"), let i = field(build, "date") {
+            build.values[i] = .date(DateOps.now(utc: true, precise: false))
+        }
+        let args: Value = scriptArgs.isEmpty ? .none : .block(scriptArgs.map { .str($0) })
+        if let options = sub(sys, "options") {
+            if let i = field(options, "args") { options.values[i] = args }
+            if let i = field(options, "path") {
+                var cwd = FileManager.default.currentDirectoryPath
+                if !cwd.hasSuffix("/") { cwd += "/" }
+                options.values[i] = .file(Str(cwd))
+            }
+            if let i = field(options, "boot") { options.values[i] = .file(Str(CommandLine.arguments.first ?? "red")) }
+        }
+        if let script = sub(sys, "script"), let i = field(script, "args") {
+            script.values[i] = scriptArgs.isEmpty ? .none : .str(scriptArgs.joined(separator: " "))
         }
     }
 
