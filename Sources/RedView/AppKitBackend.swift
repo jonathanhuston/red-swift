@@ -144,6 +144,8 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
     weak var interpreter: Interpreter?
     /// With `headless`, windows are created and drawn but never put on screen.
     public var headless = false
+    /// "light", "dark", or nil to follow the system.
+    public var appearance: String?
 
     private var nextHandle = 1000
     var objects: [Int: NSObject] = [:]
@@ -238,12 +240,48 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         return (Double(ceil(size.width)), Double(ceil(size.height)))
     }
 
+    /// The colour of text and Draw lines that were given none. Red's default is black, which is
+    /// kept wherever the script painted a background of its own (on the face or anything it sits
+    /// in); on the system's own background it follows the appearance (light text in dark mode).
+    func ink(_ face: Context) -> NSColor {
+        let type = Face.type(face)
+        // a push button's bezel and an editor's well are the system's, whatever lies behind them
+        if type == "button" || type == "toggle" || type == "drop-list" || type == "drop-down" {
+            return NSColor.controlTextColor
+        }
+        var f = face, depth = 0
+        while depth < 100 {
+            if color(Face.get(f, "color")) != nil { return NSColor.black }
+            if depth == 0, type == "field" || type == "area" || type == "text-list" { return NSColor.controlTextColor }
+            guard case .object(let parent) = Face.get(f, "parent") else { break }
+            f = parent
+            depth += 1
+        }
+        return NSColor.labelColor
+    }
+
+    /// A face the script coloured itself keeps Red's light look for everything inside it (control
+    /// bezels, default text), whatever the system appearance: its colours were chosen for that.
+    private func tone(_ view: NSView?, _ face: Context) {
+        let want: NSAppearance? = color(Face.get(face, "color")) != nil ? NSAppearance(named: .aqua) : nil
+        if view?.appearance?.name != want?.name { view?.appearance = want }
+    }
+
+    /// Follows the system appearance unless `--appearance light|dark` (or RED_APPEARANCE) says otherwise.
+    private func applyAppearance() {
+        switch appearance {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil
+        }
+    }
+
     private func attributed(_ face: Context, defaultAlign: NSTextAlignment) -> NSAttributedString {
         let a = textAttributes(face)
         let style = NSMutableParagraphStyle()
         style.alignment = a.align ?? defaultAlign
         var attrs: [NSAttributedString.Key: Any] = [.font: a.font, .paragraphStyle: style]
-        attrs[.foregroundColor] = a.color ?? NSColor.black
+        attrs[.foregroundColor] = a.color ?? ink(face)
         if case .object(let f) = Face.get(face, "font") { attrs.merge(FontSupport.decorations(f)) { _, new in new } }
         return NSAttributedString(string: text(face), attributes: attrs)
     }
@@ -272,9 +310,9 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             let top = text(face).isEmpty ? 3 : titleSize.height / 2
             let frame = NSRect(x: 3.5, y: top + 0.5, width: bounds.width - 7, height: bounds.height - top - 4)
             let path = NSBezierPath(roundedRect: frame, xRadius: 5, yRadius: 5)
-            NSColor(white: 0, alpha: 0.04).setFill()
+            ink(face).withAlphaComponent(0.04).setFill()
             path.fill()
-            NSColor(white: 0, alpha: 0.2).setStroke()
+            ink(face).withAlphaComponent(0.2).setStroke()
             path.stroke()
             if !text(face).isEmpty {
                 let box = NSRect(x: 12, y: 0, width: titleSize.width + 6, height: titleSize.height)
@@ -286,13 +324,13 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         if type == "tab-panel" {
             let frame = NSRect(x: 0.5, y: 14.5, width: bounds.width - 1, height: bounds.height - 15)
             let path = NSBezierPath(roundedRect: frame, xRadius: 5, yRadius: 5)
-            NSColor(white: 0, alpha: 0.04).setFill()
+            ink(face).withAlphaComponent(0.04).setFill()
             path.fill()
-            NSColor(white: 0, alpha: 0.2).setStroke()
+            ink(face).withAlphaComponent(0.2).setStroke()
             path.stroke()
         }
         if type == "rich-text", case .string = Face.get(face, "text") {
-            RichText.draw(RichText.build(interpreter, face), at: .zero)
+            RichText.draw(RichText.build(interpreter, face, defaultColor: ink(face)), at: .zero)
         }
         if type == "base", !text(face).isEmpty {
             let a = textAttributes(face)
@@ -310,7 +348,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             s.draw(in: NSRect(x: 0, y: y, width: bounds.width, height: size.height))
         }
         if case .block(let cmds) = Face.get(face, "draw"), let I = interpreter, let ctx = NSGraphicsContext.current?.cgContext {
-            DrawRenderer.render(I, cmds, in: ctx, size: bounds.size)
+            DrawRenderer.render(I, cmds, in: ctx, size: bounds.size, ink: ink(face))
         } else if case .object(let actors) = Face.get(face, "actors"), actors.find(Symbols.intern("on-drawing")) >= 0,
             let ctx = NSGraphicsContext.current?.cgContext
         {
@@ -327,7 +365,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
 
     func drawFace(_ I: Interpreter, _ face: Context, _ cmds: Series) {
         guard let d = drawing, d.face === face else { return }
-        DrawRenderer.render(I, cmds, in: d.ctx, size: d.size)
+        DrawRenderer.render(I, cmds, in: d.ctx, size: d.size, ink: ink(face))
     }
 
     // MARK: Creating views
@@ -335,7 +373,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
     public func makeView(_ I: Interpreter, face: Context, parent: Int) throws(Signal) -> Int {
         interpreter = I
         EventLoop.ensureApp(regular: !headless)
-        NSApp.appearance = NSAppearance(named: .aqua)
+        applyAppearance()
         nextHandle += 1
         let handle = nextHandle
         let type = Face.type(face)
@@ -364,6 +402,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             content.face = face
             win.contentView = content
             if let c = color(Face.get(face, "color")) { win.backgroundColor = c }
+            tone(win.contentView, face)
             objects[handle] = win
             faces[handle] = face
             return handle
@@ -478,6 +517,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         let frame = NSRect(x: x, y: y, width: w, height: h)
         if view.frame != frame { view.frame = frame }
         view.isHidden = !Face.get(face, "visible?").isTruthy
+        tone(view, face)
         defer {
             // a tab-panel decides where its panes go and which one shows
             if case .object(let parent) = Face.get(face, "parent"), Face.type(parent) == "tab-panel" { layoutTabs(parent) }
@@ -497,7 +537,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
             if t.isEditable {
                 if t.stringValue != text(face) { t.stringValue = text(face) }
                 t.font = a.font
-                if let c = a.color { t.textColor = c }
+                t.textColor = a.color ?? ink(face)
                 if let al = a.align { t.alignment = al }
                 t.isEnabled = isEnabled(face)
             } else {
@@ -522,6 +562,7 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
         if let win = objects[h.id] as? NSWindow {
             win.title = text(face)
             if let c = color(Face.get(face, "color")) { win.backgroundColor = c }
+            tone(win.contentView, face)
             let (x, y) = pair(Face.get(face, "offset"))
             let (w, hh) = pair(Face.get(face, "size"))
             if mask & 0x6 != 0 {
@@ -793,8 +834,12 @@ public final class AppKitBackend: NSObject, ViewBackend, NSWindowDelegate {
                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             {
                 let full = CGRect(x: 0, y: 0, width: cg.width, height: cg.height)
-                let bg = win.backgroundColor.usingColorSpace(.deviceRGB) ?? .white
-                ctx.setFillColor(bg.cgColor)
+                // the background is a system colour that depends on the window's appearance
+                var bg = NSColor.white.cgColor
+                win.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    bg = (win.backgroundColor.usingColorSpace(.deviceRGB) ?? .white).cgColor
+                }
+                ctx.setFillColor(bg)
                 ctx.fill(full)
                 ctx.draw(cg, in: full)
                 if let out = ctx.makeImage() {

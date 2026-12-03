@@ -34,7 +34,7 @@ final class RedListView: NSScrollView, NSTableViewDataSource, NSTableViewDelegat
         if let backend, let face {
             let a = backend.textAttributes(face)
             cell.font = a.font
-            if let c = a.color { cell.textColor = c }
+            cell.textColor = a.color ?? backend.ink(face)
         }
         return cell
     }
@@ -282,7 +282,7 @@ extension AppKitBackend: NSTextFieldDelegate, NSComboBoxDelegate {
             area.updating = true
             if area.textView.string != text(face) { area.textView.string = text(face) }
             area.textView.font = a.font
-            if let c = a.color { area.textView.textColor = c }
+            area.textView.textColor = a.color ?? ink(face)
             if let c = color(Face.get(face, "color")) { area.textView.backgroundColor = c }
             area.textView.isEditable = enabled
             area.updating = false

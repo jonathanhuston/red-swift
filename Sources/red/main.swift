@@ -12,8 +12,14 @@ var snapshotPath: String?
 var snapshotAfter = 1.0
 /// Scripted input: "click 170,210; wait 0.5; click 70,405"
 var scriptedEvents: String?
+if let wanted = ProcessInfo.processInfo.environment["RED_APPEARANCE"], wanted == "light" || wanted == "dark" {
+    ViewBoot.appearance = wanted
+}
 while let first = args.first, first.hasPrefix("--") {
-    if first == "--headless" {
+    if first == "--appearance", args.count >= 2, ["light", "dark", "auto"].contains(args[1]) {
+        ViewBoot.appearance = args[1] == "auto" ? nil : args[1]
+        args.removeFirst(2)
+    } else if first == "--headless" {
         ViewBoot.headless = true
         args.removeFirst()
     } else if first == "--snapshot", args.count >= 2 {
@@ -34,6 +40,8 @@ func usage() {
     print("""
         usage: red [file.red [args...]]     run a script, or start the console with no file
                red -e "code"                evaluate code and print the result
+               red --appearance light|dark  force light or dark windows (default: follow the system;
+                                            RED_APPEARANCE=light|dark does the same)
                red --boot-report            list problems found while loading the environment
                red --conform file...        run upstream quick-test files and report pass rates
         """)

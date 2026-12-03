@@ -80,7 +80,7 @@ Plan: `docs/design.md`. One line per finished step; rulings record where the bui
 
 ## M4 — AppKit backend
 
-- `AppKitBackend.swift`: windows (flipped content view, close button sends a `close` event, flags `resize`/`no-title`/`no-border`), `base`-family faces as a custom flipped view (colour, centred text), `button`/`toggle`/`check`/`radio` as `NSButton` (rounded bezel when VID's rules assigned a size class, square otherwise; font colour through the attributed title), `text` and `field` as `NSTextField`. Fonts scale by 94/72 as upstream. The light appearance is forced, matching upstream's black default text.
+- `AppKitBackend.swift`: windows (flipped content view, close button sends a `close` event, flags `resize`/`no-title`/`no-border`), `base`-family faces as a custom flipped view (colour, centred text), `button`/`toggle`/`check`/`radio` as `NSButton` (rounded bezel when VID's rules assigned a size class, square otherwise; font colour through the attributed title), `text` and `field` as `NSTextField`. Fonts scale by 94/72 as upstream. (The light appearance was forced here; since the "Appearance" section below, windows follow the system.)
 - Events reach Red through `system/view/awake` (`send`): click, down, up, dbl-click, alt-down/up, wheel, change, enter, close, time. `rate` facets drive timers. Destroying a window posts the quit message that ends the innermost loop, so nested `view` calls and `unview` behave as upstream.
 - `wait` sleeps and then pumps one pass, and `do-events/no-wait` runs one pass, as upstream's macOS backend.
 - CLI options for scripted checks: `--headless` (windows built and drawn, never shown), `--snapshot file.png --after seconds`, and `--events "click X,Y; wait S; ..."` which posts real mouse events into the window.
@@ -274,3 +274,15 @@ A reviewer with no part in the work read the branch, tried about a thousand host
 
 - Ruling: `append` returns the head of the series, as upstream's doc string says and `clean-path` relies on (it returned the given position before; `cd` broke on it).
 - Known gap for M7: `append-test.red` is at 44% and `series-test.red` does not complete; neither is in a baseline yet.
+
+## Appearance (dark mode), 2026-12-03
+
+Asked for after the milestones: windows stayed light on a Mac in dark mode.
+
+- Windows now follow the system appearance. `red --appearance light|dark|auto file.red` or `RED_APPEARANCE=light|dark` overrides it.
+- `AppKitBackend.ink(_:)`: text and Draw lines with no colour of their own are black (Red's default) wherever the script painted a background, on the face or anything it sits in, and follow the system label colour elsewhere.
+- `AppKitBackend.tone(_:_:)`: a face with its own `color` keeps the light look for everything inside it (control bezels, default text). So a window with a `backdrop` has a dark title bar and its content as the script coloured it.
+- Tests: `windowsFollowTheRequestedAppearance`, `textOnAScriptsOwnBackgroundStaysBlackInDarkMode`, `defaultDrawPenIsVisibleInDarkMode` (RED→GREEN, suite 44/44).
+- Ruling: on the system's dark background, default text and the default Draw pen are light, not Red's black — black on dark grey would be unreadable — costs: a script that relies on the default pen being exactly black on an uncoloured face draws light lines in dark mode; `--appearance light` gives upstream's look.
+- Ruling: `draw` onto an `image!` keeps the black default pen in every appearance — an image has no background to follow — costs nothing known.
+- Not checked: the title bar itself in a screenshot (screen capture is not permitted from this session); the content was checked from snapshots in both appearances.

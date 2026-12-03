@@ -511,7 +511,9 @@ struct DrawState {
 
 enum DrawRenderer {
     /// Parses and renders a face's draw block; errors are reported once to the console.
-    static func render(_ I: Interpreter, _ cmds: Series, in ctx: CGContext, size: CGSize) {
+    /// `ink` is the pen a block starts with: black, as in Red, unless the face sits on the
+    /// system's own background (see `AppKitBackend.ink`).
+    static func render(_ I: Interpreter, _ cmds: Series, in ctx: CGContext, size: CGSize, ink: NSColor = .black) {
         var parser = DrawParser(I, cmds)
         let ops: [DrawOp]
         do {
@@ -525,6 +527,7 @@ enum DrawRenderer {
         ctx.translateBy(x: 0.5, y: 0.5)
         ctx.setLineWidth(1)
         var state = DrawState()
+        state.pen = .color(ink)
         run(ops, ctx, &state, base: ctx.ctm)
         ctx.restoreGState()
     }

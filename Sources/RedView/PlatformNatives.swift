@@ -23,6 +23,8 @@ public enum ViewBoot {
 
     /// Windows are built and drawn but never shown (for scripted checks).
     public static var headless = false
+    /// "light" or "dark" to force a window appearance; nil follows the system.
+    public static var appearance: String?
     /// The AppKit backend in use, when the native engine was booted.
     public private(set) static var appKit: AppKitBackend?
 
@@ -60,6 +62,7 @@ public enum ViewBoot {
     static func makeNativeBackend() -> ViewBackend {
         let b = AppKitBackend()
         b.headless = headless
+        b.appearance = appearance
         appKit = b
         return b
     }
